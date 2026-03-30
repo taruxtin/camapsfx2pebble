@@ -1,0 +1,35 @@
+{
+  "name": "diaface",
+  "author": "MakeAwesomeHappen",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "diaface",
+    "uuid": "4d585f01-9d00-42c9-99c1-2da8c0852005",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "messageKeys": {
+      "GLUCOSE_VALUE": 0,
+      "AUTO_MODE_STATUS": 1,
+      "TIMESTAMP": 2,
+      "HISTORY": 3,
+      "TREND": 4,
+      "AWAIT_VALUES": 5,
+      "PHONE_BATTERY": 6,
+      "SNOOZE": 7,
+      "FITNESS_METERS": 8,
+      "FITNESS_SECONDS": 9
+    },
+    "resources": {
+      "media": []
+    }
+  }
+}

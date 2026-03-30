@@ -1,0 +1,26 @@
+{
+  "name": "snoozer",
+  "author": "MakeAwesomeHappen",
+  "version": "1.0.0",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "snoozer",
+    "uuid": "aeace0f8-f26b-4eca-be66-c9ebcbe99890",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": {
+      "SNOOZE": 0
+    },
+    "resources": {
+      "media": []
+    }
+  }
+}

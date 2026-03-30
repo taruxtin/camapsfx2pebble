@@ -1,0 +1,19 @@
+# Pebble
+**/build/
+**/.waf-pickle-*
+**/.lock-waf_*
+
+# Android
+**/.gradle/
+**/local.properties
+**/captures/
+**/build/
+**/*.iml
+
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+.cursor/
