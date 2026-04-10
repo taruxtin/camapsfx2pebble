@@ -259,23 +259,22 @@ class BloodSugarListenerService : NotificationListenerService() {
             val distanceDouble = distanceClean.toDoubleOrNull() ?: return // Abbruch bei Parse-Fehler
             val distanceMeters = (distanceDouble * 1000).toInt()
 
-            // Nur senden, wenn die Pebble erreichbar ist
-            if (PebbleKit.isWatchConnected(this)) {
-                val dict = PebbleDictionary()
 
-                // Sende immer in den ersten 10 Sekunden, um lastStavaDuration und lastStravaDistance zu resetten bei neuer Aufzeichnung
-                if(durationSeconds < 10 || this.lastStravaSendingTime < System.currentTimeMillis() - 10000) { // Sende neue Zeit nur alle 10 Sekunden (Akkusparen)
-                    dict.addInt32(PebbleAppMessageKeys.FITNESS_SECONDS.ordinal, durationSeconds)
-                    this.lastStravaDuration = durationSeconds
-                    this.lastStravaSendingTime = System.currentTimeMillis()
-                }
-                if(durationSeconds < 10 || distanceMeters > this.lastStravaDistance) { // Sende Distanz nur, wenn wirklich grösser
-                    dict.addInt32(PebbleAppMessageKeys.FITNESS_METERS.ordinal, distanceMeters)
-                    this.lastStravaDistance = distanceMeters
-                }
-                if(dict.size() > 0)
-                    PebbleKit.sendDataToPebble(this, PEBBLE_WATCHFACE_UUID, dict)
+            val dict = PebbleDictionary()
+
+            // Sende immer in den ersten 10 Sekunden, um lastStavaDuration und lastStravaDistance zu resetten bei neuer Aufzeichnung
+            if(durationSeconds < 10 || this.lastStravaSendingTime < System.currentTimeMillis() - 10000) { // Sende neue Zeit nur alle 10 Sekunden (Akkusparen)
+                dict.addInt32(PebbleAppMessageKeys.FITNESS_SECONDS.ordinal, durationSeconds)
+                this.lastStravaDuration = durationSeconds
+                this.lastStravaSendingTime = System.currentTimeMillis()
             }
+            if(durationSeconds < 10 || distanceMeters > this.lastStravaDistance) { // Sende Distanz nur, wenn wirklich grösser
+                dict.addInt32(PebbleAppMessageKeys.FITNESS_METERS.ordinal, distanceMeters)
+                this.lastStravaDistance = distanceMeters
+            }
+            if(dict.size() > 0)
+                PebbleKit.sendDataToPebble(this, PEBBLE_WATCHFACE_UUID, dict)
+
         } catch (e: Exception) {
             Log.e("PebbleBridge", "Fehler beim Parsen der Strava-Benachrichtigung", e)
         }
