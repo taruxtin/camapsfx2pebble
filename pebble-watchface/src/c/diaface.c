@@ -114,14 +114,16 @@ static time_t s_last_phone_battery_alert_time = 0;
 static time_t s_fitness_update_time = 0;
 static int s_fitness_meters = 0;
 static int s_fitness_seconds = 0;
-static int s_fitness_pace = 0; // current pace in seconds per km, calculated over the last PACE_WINDOW_SECONDS
+static int s_fitness_pace = 0; // current pace in seconds per km, 0 = not yet known (shown as --:--)
 
 // Ring buffer of (elapsed seconds, meters) samples, one per received distance increase, for the current pace
 #define PACE_WINDOW_SECONDS 60 // pace is calculated over at least this time span (smoothing)
-#define PACE_SAMPLES 32
+#define PACE_SAMPLES 64
+#define PACE_WORKOUT_START_SECONDS 10 // the phone always sends during the first seconds of a workout
 static int s_pace_sample_seconds[PACE_SAMPLES];
 static int s_pace_sample_meters[PACE_SAMPLES];
 static int s_pace_sample_count = 0; // total samples added since reset
+static bool s_pace_anchored = false; // true if the workout start (0 s, 0 m) is the first sample
 
 static AlertType s_alert_type = ALERT_NO_ALERT;
 
@@ -133,35 +135,62 @@ static uint64_t s_last_tap_time = 0;
 // ============================================================================
 static void reset_pace() {
   s_pace_sample_count = 0;
+  s_pace_anchored = false;
   s_fitness_pace = 0;
+}
+
+static void store_pace_sample(int seconds, int meters) {
+  int idx = s_pace_sample_count % PACE_SAMPLES;
+  s_pace_sample_seconds[idx] = seconds;
+  s_pace_sample_meters[idx] = meters;
+  s_pace_sample_count++;
+}
+
+/*
+Called with every received workout time. At the start of a workout the start point (0 s, 0 m) is added,
+so the pace is available right away (average since start, which is the current pace at this point).
+If the watchface starts during a running workout there is no start point: the pace stays unknown (--:--)
+until PACE_WINDOW_SECONDS of own data are collected.
+*/
+static void pace_on_workout_seconds(int seconds) {
+  // A clearly smaller time means a new workout was started
+  if (seconds + 30 < s_fitness_seconds) reset_pace();
+
+  if (s_pace_sample_count == 0 && seconds < PACE_WORKOUT_START_SECONDS) {
+    store_pace_sample(0, 0);
+    s_pace_anchored = true;
+  }
 }
 
 /*
 Adds a sample at a distance increase and calculates the current pace from the newest sample
 and the newest older sample that is at least PACE_WINDOW_SECONDS back.
-At the start of a workout (not enough history yet) the oldest available sample is used,
-or the average pace since start if there is only one sample.
 */
 static void add_pace_sample(int seconds, int meters) {
-  int newest = s_pace_sample_count % PACE_SAMPLES;
-  s_pace_sample_seconds[newest] = seconds;
-  s_pace_sample_meters[newest] = meters;
-  s_pace_sample_count++;
+  store_pace_sample(seconds, meters);
+  int newest = (s_pace_sample_count - 1) % PACE_SAMPLES;
 
   int available = s_pace_sample_count < PACE_SAMPLES ? s_pace_sample_count : PACE_SAMPLES;
   int ref = -1;
+  bool window_reached = false;
   for (int back = 1; back < available; back++) {
     ref = (newest - back + PACE_SAMPLES) % PACE_SAMPLES;
-    if (seconds - s_pace_sample_seconds[ref] >= PACE_WINDOW_SECONDS) break;
+    if (seconds - s_pace_sample_seconds[ref] >= PACE_WINDOW_SECONDS) {
+      window_reached = true;
+      break;
+    }
   }
 
-  if (ref >= 0) {
-    int d_meters = meters - s_pace_sample_meters[ref];
-    int d_seconds = seconds - s_pace_sample_seconds[ref];
-    if (d_meters > 0 && d_seconds > 0) s_fitness_pace = (d_seconds * 1000) / d_meters;
-  } else if (meters > 0) {
-    s_fitness_pace = (seconds * 1000) / meters;
+  // Window not yet full: only use the oldest sample if it is the workout start, or if the buffer is full
+  bool anchor_in_buffer = s_pace_anchored && s_pace_sample_count <= PACE_SAMPLES;
+  if (ref < 0 || !(window_reached || anchor_in_buffer || s_pace_sample_count > PACE_SAMPLES)) {
+    s_fitness_pace = 0;
+    return;
   }
+
+  int d_meters = meters - s_pace_sample_meters[ref];
+  int d_seconds = seconds - s_pace_sample_seconds[ref];
+  if (d_meters > 0 && d_seconds > 0) s_fitness_pace = (d_seconds * 1000) / d_meters;
 }
 
 // ============================================================================
@@ -300,10 +329,13 @@ static void update_time_and_fitness_ui() {
         text_layer_set_text(s_date_layer, "");
 
     if(s_fitness_seconds > 0 && s_fitness_meters > 0) { // Show pace
-      int pace_minutes = s_fitness_pace / 60;
-      int pace_seconds = s_fitness_pace % 60;
-      snprintf(pace_text, sizeof(pace_text), "%d:%02d pace", pace_minutes, pace_seconds);
-      text_layer_set_text(s_pace_layer, pace_text);
+      if (s_fitness_pace > 0) {
+        int pace_minutes = s_fitness_pace / 60;
+        int pace_seconds = s_fitness_pace % 60;
+        snprintf(pace_text, sizeof(pace_text), "%d:%02d pace", pace_minutes, pace_seconds);
+        text_layer_set_text(s_pace_layer, pace_text);
+      } else
+        text_layer_set_text(s_pace_layer, "--:-- pace");
     } else
         text_layer_set_text(s_pace_layer, "");
     
@@ -709,7 +741,9 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   Tuple *fitness_seconds_t = dict_find(iter, MESSAGE_KEY_FITNESS_SECONDS);
   if(fitness_seconds_t) {
 
-    s_fitness_seconds = fitness_seconds_t->value->int32; 
+    int fitness_seconds = fitness_seconds_t->value->int32;
+    pace_on_workout_seconds(fitness_seconds);
+    s_fitness_seconds = fitness_seconds;
 
     bool had_fitness_data = s_fitness_update_time > 0;
     s_fitness_update_time = time(NULL);
@@ -724,7 +758,10 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     int fitness_meters = fitness_meters_t->value->int32;
 
     // A smaller distance means a new workout was started
-    if(fitness_meters < s_fitness_meters) reset_pace();
+    if(fitness_meters < s_fitness_meters) {
+      reset_pace();
+      pace_on_workout_seconds(s_fitness_seconds); // sets the start point again if we are at the workout start
+    }
 
     // calculate pace only when we have a new distance value,
     // because distance changes in steps, but time updates every second
