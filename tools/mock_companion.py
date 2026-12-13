@@ -35,12 +35,49 @@ def history(curve, last, n=120):
     return bytes(out)
 
 
-def port():
-    with open("/tmp/pb-emulator.json") as f:
+def port(state_file="/tmp/pb-emulator.json"):
+    """pypkjs websocket port of the running emulator."""
+    with open(state_file) as f:
         data = json.load(f)
     for plat in data.values():
         for ver in plat.values():
             return ver["pypkjs"]["port"]
+
+
+def build_message(glucose=7.4, trend="FLAT", battery=80, auto=1, curve="sine", snooze=False, hist=None):
+    """AppMessage dict with the same keys/types as BloodSugarListenerService."""
+    msg = {
+        KEY["GLUCOSE_VALUE"]: Int32(round(glucose * 10)),
+        KEY["AUTO_MODE_STATUS"]: Uint8(auto),
+        KEY["TREND"]: Int32(TRENDS.index(trend)),
+        KEY["HISTORY"]: ByteArray(hist if hist is not None else history(curve, glucose)),
+        KEY["PHONE_BATTERY"]: Int32(battery),
+    }
+    if snooze:
+        msg[KEY["SNOOZE"]] = Uint8(1)
+    return msg
+
+
+class MockCompanion:
+    """Connection to the emulator that plays the role of the Android app."""
+
+    def __init__(self, ws_port=None):
+        self.pebble = PebbleConnection(WebsocketTransport(f"ws://127.0.0.1:{ws_port or port()}/"))
+        self.pebble.connect()
+        self.pebble.run_async()
+        self.received = []
+        self.svc = AppMessageService(self.pebble)
+        self.svc.register_handler("appmessage", lambda tid, u, d: self.received.append((u, d)))
+
+    def send(self, msg):
+        self.svc.send_message(WATCHFACE_UUID, msg)
+
+    def send_reading(self, **kwargs):
+        self.send(build_message(**kwargs))
+
+    def close(self):
+        self.svc.shutdown()
+        self.pebble.transport.ws.close()
 
 
 def main():
@@ -54,28 +91,17 @@ def main():
     ap.add_argument("--loop", type=int, default=0, help="resend every N seconds (0 = send once)")
     a = ap.parse_args()
 
-    pebble = PebbleConnection(WebsocketTransport(f"ws://127.0.0.1:{port()}/"))
-    pebble.connect()
-    pebble.run_async()
-    svc = AppMessageService(pebble)
-    svc.register_handler("appmessage", lambda tid, u, d: print("Watch ->", u, d))
-
+    mock = MockCompanion()
     while True:
-        msg = {
-            KEY["GLUCOSE_VALUE"]: Int32(round(a.glucose * 10)),
-            KEY["AUTO_MODE_STATUS"]: Uint8(a.auto),
-            KEY["TREND"]: Int32(TRENDS.index(a.trend)),
-            KEY["HISTORY"]: ByteArray(history(a.curve, a.glucose)),
-            KEY["PHONE_BATTERY"]: Int32(a.battery),
-        }
-        if a.snooze:
-            msg[KEY["SNOOZE"]] = Uint8(1)
-        svc.send_message(WATCHFACE_UUID, msg)
+        mock.send_reading(glucose=a.glucose, trend=a.trend, battery=a.battery, auto=a.auto,
+                          curve=a.curve, snooze=a.snooze)
         print(f"Sent: {a.glucose} mmol/L, trend {a.trend}, phone battery {a.battery}%, auto mode {a.auto}")
         if not a.loop:
             break
         time.sleep(a.loop)
     time.sleep(1)
+    for u, d in mock.received:
+        print("Watch ->", u, d)
 
 
 if __name__ == "__main__":

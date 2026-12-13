@@ -74,6 +74,18 @@ pebble screenshot --emulator basalt
 
 Options: `--glucose` (mmol/L), `--trend` (`DOUBLE_UP` … `DOUBLE_DOWN`, `NONE`), `--curve` (`sine`, `rising`, `falling`, `low`), `--battery`, `--auto` (0/1), `--snooze`, `--loop N` (resend every N seconds).
 
+#### Automated emulator tests
+`tools/tests/test_watchface_emulator.py` builds the watchface, installs it in the emulator, sends scenarios via the mock (in range, hypo, strong hypo, falling urgent, high, no value, auto mode off, low phone battery, snooze) and compares the upper half of each screenshot with a reference image in `tools/tests/golden/`.
+
+```sh
+~/.local/share/uv/tools/pebble-tool/bin/python -m unittest discover -s tools/tests -v
+```
+
+* `UPDATE_GOLDEN=1` rewrites the reference images after an intended UI change (check them before committing).
+* `SKIP_INSTALL=1` reuses an already running emulator.
+* Screenshots of failing tests are written to `tools/tests/output/`.
+* The GitHub Actions workflow `watchface-emulator-tests.yml` runs the suite on every change to the watchface or the tools.
+
 If `pebble install --emulator` fails with `Connection refused` on a machine without IPv6, pypkjs could not open its websocket on `::`. Changing `WSGIServer(("", self.port)` to `WSGIServer(("0.0.0.0", self.port)` in `pypkjs/runner/websocket.py` of the pebble-tool installation fixes it.
 
 ## Architecture

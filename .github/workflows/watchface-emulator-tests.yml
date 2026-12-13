@@ -1,0 +1,49 @@
+name: Watchface emulator tests
+
+on:
+  push:
+    paths:
+      - "pebble-watchface/**"
+      - "tools/**"
+      - ".github/workflows/watchface-emulator-tests.yml"
+  pull_request:
+    paths:
+      - "pebble-watchface/**"
+      - "tools/**"
+      - ".github/workflows/watchface-emulator-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  emulator-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries for the emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libpixman-1-0 xvfb
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install pebble-tool and SDK
+        run: |
+          uv tool install pebble-tool
+          pebble sdk install latest
+          # pypkjs listens on "" which fails where IPv6 is unavailable; bind to IPv4 instead.
+          F=$(uv tool dir)/pebble-tool/lib/python3*/site-packages/pypkjs/runner/websocket.py
+          sed -i 's/WSGIServer(("", self.port)/WSGIServer(("0.0.0.0", self.port)/' $F
+
+      - name: Run emulator tests
+        run: |
+          PY=$(uv tool dir)/pebble-tool/bin/python
+          xvfb-run -a $PY -m unittest discover -s tools/tests -v
+
+      - name: Upload screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-screenshots
+          path: tools/tests/output/
+          if-no-files-found: ignore

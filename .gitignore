@@ -17,3 +17,7 @@
 *.swp
 *.swo
 .cursor/
+
+# Emulator test screenshots of failed runs
+tools/tests/output/
+**/__pycache__/
