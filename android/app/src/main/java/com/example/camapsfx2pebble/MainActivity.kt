@@ -18,6 +18,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.camapsfx2pebble.domain.GlucoseRepository
 import com.example.camapsfx2pebble.domain.GlucoseReading
+import com.example.camapsfx2pebble.domain.PebbleAppMessageKeys
+import com.example.camapsfx2pebble.domain.WatchfaceColor
+import com.getpebble.android.kit.PebbleKit
+import com.getpebble.android.kit.util.PebbleDictionary
+import java.util.UUID
 import com.example.camapsfx2pebble.ui.ControlPanel
 import com.example.camapsfx2pebble.ui.theme.CamAPSFX2PebbleTheme
 
@@ -26,6 +31,16 @@ class MainActivity : ComponentActivity() {
     private val historyCache = mutableStateListOf<GlucoseReading>()
     private val numValues = mutableStateOf(0)
     private val lastReading = mutableStateOf(GlucoseReading(0, 0.0, false))
+    private val backgroundColor = mutableStateOf(WatchfaceColor.BLACK)
+    private val PEBBLE_WATCHFACE_UUID = UUID.fromString("4d585f01-9d00-42c9-99c1-2da8c0852005")
+
+    private fun setBackgroundColor(color: WatchfaceColor) {
+        WatchfaceColor.save(this, color)
+        backgroundColor.value = color
+        val dict = PebbleDictionary()
+        dict.addInt32(PebbleAppMessageKeys.BACKGROUND_COLOR.ordinal, color.pebbleArgb)
+        PebbleKit.sendDataToPebble(this, PEBBLE_WATCHFACE_UUID, dict)
+    }
 
 
 
@@ -63,6 +78,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, receiver, IntentFilter("com.example.camapsfx2pebble.NOTIFICATION_UPDATE"), ContextCompat.RECEIVER_NOT_EXPORTED)
         
         loadHistory()
+        backgroundColor.value = WatchfaceColor.load(this)
 
 
 
@@ -100,6 +116,8 @@ class MainActivity : ComponentActivity() {
                             loadHistory()
                         },
                         onFillWithTestData = { fillWithTestData() },
+                        backgroundColor = backgroundColor.value,
+                        onBackgroundColorChange = { setBackgroundColor(it) },
                         isNotificationListenerEnabled = isNotificationListenerEnabled,
                         isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                         numValues = numValues.value,

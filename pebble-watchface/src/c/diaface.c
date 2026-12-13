@@ -57,6 +57,7 @@
 #define PERSIST_KEY_PHONE_BATTERY 17
 #define PERSIST_KEY_GLUCOSE_RAW 18
 #define PERSIST_KEY_AUTO_MODE_STATUS 19
+#define PERSIST_KEY_BACKGROUND_COLOR 20
 
 // ============================================================================
 // Types
@@ -104,6 +105,7 @@ static uint8_t s_history[HISTORY_SIZE];
 static bool s_auto_mode = false;
 static int s_watch_battery = -1;
 static int s_phone_battery = -1;
+static GColor s_background_color; // background of the lower half (time/date), selectable in the Android app
 
 static bool s_has_history = false;
 static time_t s_update_time = 0;
@@ -650,6 +652,17 @@ static void trend_layer_update_proc(Layer *layer, GContext *ctx) {
   }
 }
 
+/*
+Sets the background color of the lower half and picks a readable text color (black on light, white on dark colors).
+*/
+static void apply_background_color() {
+  window_set_background_color(s_main_window, s_background_color);
+  GColor text_color = gcolor_legible_over(s_background_color);
+  text_layer_set_text_color(s_time_layer, text_color);
+  text_layer_set_text_color(s_pace_layer, text_color);
+  text_layer_set_text_color(s_date_layer, text_color);
+}
+
 // ============================================================================
 // AppMessage Handling
 // ============================================================================
@@ -727,6 +740,17 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     
     if(!s_auto_mode && old_state) {
       vibes_double_pulse(); 
+    }
+  }
+
+  // Handle Message: Background Color (GColor8 ARGB byte)
+  Tuple *bg_color_t = dict_find(iter, MESSAGE_KEY_BACKGROUND_COLOR);
+  if(bg_color_t) {
+    GColor color = (GColor){ .argb = (uint8_t)(bg_color_t->value->int32 | 0xC0) }; // always opaque
+    if (!gcolor_equal(color, s_background_color)) {
+      s_background_color = color;
+      persist_write_int(PERSIST_KEY_BACKGROUND_COLOR, s_background_color.argb);
+      apply_background_color();
     }
   }
 
@@ -870,10 +894,15 @@ static void main_window_unload(Window *window) {
 }
 
 static void init() {
+  s_background_color = GColorBlack;
+  if (persist_exists(PERSIST_KEY_BACKGROUND_COLOR)) {
+    s_background_color = (GColor){ .argb = (uint8_t)persist_read_int(PERSIST_KEY_BACKGROUND_COLOR) };
+  }
+
   s_main_window = window_create();
-  window_set_background_color(s_main_window, GColorBlack);
   window_set_window_handlers(s_main_window, (WindowHandlers) { .load = main_window_load, .unload = main_window_unload });
   window_stack_push(s_main_window, false);
+  apply_background_color();
 
   // Restore data 
   if (persist_exists(PERSIST_KEY_UPDATE_TIME)) {
