@@ -303,12 +303,56 @@ static void update_auto_mode_ui() {
 }
 
 
+// Sport mode layout prototype. 0 = current layout, 1 = A (compact time, /km),
+// 2 = B (pace as main value), 3 = C (B + smaller graph area)
+#ifndef SPORT_VARIANT
+#define SPORT_VARIANT 0
+#endif
+
+static void apply_fitness_layout(bool on) {
+#if SPORT_VARIANT > 0
+  Layer *root = window_get_root_layer(s_main_window);
+  GRect b = layer_get_bounds(root);
+  int top = (on && SPORT_VARIANT == 3) ? 64 : b.size.h / 2;
+  layer_set_frame(s_graph_layer, GRect(0, 0, b.size.w, top));
+  layer_set_frame(s_trend_layer, GRect(b.size.w - 50, 0, 35, top));
+  layer_set_frame(text_layer_get_layer(s_glucose_layer), GRect(0, (on && SPORT_VARIANT == 3) ? 8 : 15, b.size.w - 35, 50));
+  layer_set_frame(text_layer_get_layer(s_alert_layer), GRect(5, top - 18, b.size.w, 15));
+  layer_set_frame(text_layer_get_layer(s_snooze_layer), GRect(b.size.w - 50, top - 18, 45, 15));
+  if (!on) {
+    layer_set_frame(text_layer_get_layer(s_time_layer), GRect(0, top + 5, b.size.w, 50));
+    layer_set_frame(text_layer_get_layer(s_pace_layer), GRect(0, b.size.h - 55, b.size.w, 30));
+    layer_set_frame(text_layer_get_layer(s_date_layer), GRect(0, b.size.h - 32, b.size.w, 30));
+    text_layer_set_font(s_pace_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
+    text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
+    return;
+  }
+  if (SPORT_VARIANT == 1) {
+    text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS));
+    layer_set_frame(text_layer_get_layer(s_time_layer), GRect(0, top - 2, b.size.w, 40));
+    layer_set_frame(text_layer_get_layer(s_pace_layer), GRect(0, top + 31, b.size.w, 30));
+    layer_set_frame(text_layer_get_layer(s_date_layer), GRect(0, top + 54, b.size.w, 30));
+  } else {
+    // big pace in the time layer, "min/km" label in the pace layer, "km  time" in the date layer
+    int space = b.size.h - top;
+    text_layer_set_font(s_time_layer, fonts_get_system_font(SPORT_VARIANT == 3 ? FONT_KEY_LECO_42_NUMBERS : FONT_KEY_LECO_36_BOLD_NUMBERS));
+    text_layer_set_font(s_pace_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
+    layer_set_frame(text_layer_get_layer(s_time_layer), GRect(0, top + (SPORT_VARIANT == 3 ? 6 : 2), b.size.w, 46));
+    layer_set_frame(text_layer_get_layer(s_pace_layer), GRect(0, top + (SPORT_VARIANT == 3 ? 50 : 40), b.size.w, 18));
+    layer_set_frame(text_layer_get_layer(s_date_layer), GRect(0, top + space - 30, b.size.w, 30));
+  }
+#else
+  (void)on;
+#endif
+}
+
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
 
   if(s_fitness_update_time > 0) { // We are in fitness mode, show fitness data instead of time and date
     static char pace_text[16]; 
 
+#if SPORT_VARIANT == 0
     if (s_fitness_seconds) { // Show elapsed time
       
       s_fitness_seconds = s_fitness_seconds + 1; 
@@ -339,6 +383,34 @@ static void update_time_and_fitness_ui() {
     } else
         text_layer_set_text(s_pace_layer, "");
     
+#else
+    static char dur_text[16], pace_num[16];
+    if (s_fitness_seconds) s_fitness_seconds = s_fitness_seconds + 1;
+    int hours = s_fitness_seconds / 3600, minutes = (s_fitness_seconds % 3600) / 60, seconds = s_fitness_seconds % 60;
+    if (hours > 0) snprintf(dur_text, sizeof(dur_text), "%d:%02d:%02d", hours, minutes, seconds);
+    else snprintf(dur_text, sizeof(dur_text), "%d:%02d", minutes, seconds);
+    bool has_pace = s_fitness_seconds > 0 && s_fitness_meters > 0;
+    if (s_fitness_pace > 0) snprintf(pace_num, sizeof(pace_num), "%d:%02d", s_fitness_pace / 60, s_fitness_pace % 60);
+    else snprintf(pace_num, sizeof(pace_num), "--:--");
+    int km = s_fitness_meters / 1000, dec = (s_fitness_meters % 1000) / 10;
+
+    if (SPORT_VARIANT == 1) {
+      text_layer_set_text(s_time_layer, s_fitness_seconds ? dur_text : "");
+      if (has_pace) { snprintf(pace_text, sizeof(pace_text), "%s /km", pace_num); text_layer_set_text(s_pace_layer, pace_text); }
+      else text_layer_set_text(s_pace_layer, "");
+      if (s_fitness_meters) { snprintf(date_text, sizeof(date_text), "%d.%02d km", km, dec); text_layer_set_text(s_date_layer, date_text); }
+      else text_layer_set_text(s_date_layer, "");
+    } else {
+      text_layer_set_text(s_time_layer, has_pace ? pace_num : (s_fitness_seconds ? dur_text : ""));
+      text_layer_set_text(s_pace_layer, has_pace ? "min/km" : "");
+      static char short_dur[12];  // with hours: h:mm without seconds, so the line fits
+      if (hours > 0) snprintf(short_dur, sizeof(short_dur), "%d:%02d", hours, minutes);
+      else snprintf(short_dur, sizeof(short_dur), "%d:%02d", minutes, seconds);
+      if (has_pace) { snprintf(date_text, sizeof(date_text), "%d.%02d km  %s", km, dec, short_dur); text_layer_set_text(s_date_layer, date_text); }
+      else text_layer_set_text(s_date_layer, "");
+    }
+#endif
+
     if (time(NULL) - s_fitness_update_time > 15) { // If fitness data is older than 15 seconds, deactivate fitness mode
       s_fitness_seconds = 0;
       s_fitness_meters = 0;
@@ -350,6 +422,7 @@ static void update_time_and_fitness_ui() {
       tick_timer_service_unsubscribe();
       tick_timer_service_subscribe(MINUTE_UNIT, (TickHandler)update_time_and_fitness_ui);
       text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
+      apply_fitness_layout(false);
       update_time_and_fitness_ui();
     }
       
@@ -658,6 +731,7 @@ static void activate_fitness_mode() {
   tick_timer_service_unsubscribe();
   text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM));
   tick_timer_service_subscribe(SECOND_UNIT, (TickHandler) update_time_and_fitness_ui);
+  apply_fitness_layout(true);
   update_time_and_fitness_ui();
 }
 
