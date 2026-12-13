@@ -149,6 +149,23 @@ static int get_alert_interval(AlertType type) {
   }
 }
 
+/*
+Time in milliseconds without a new glucose value until the value is shown as stale (red) and escalation starts.
+The faster the glucose changes, the shorter the timeout.
+*/
+static int32_t get_missing_glucose_timeout() {
+  switch(s_trend) {
+    case TREND_FLAT: return NO_CONNECT_FLAT_TREND_ESCALATION_TIME;
+    case TREND_FORTY_FIVE_UP:
+    case TREND_FORTY_FIVE_DOWN:
+    case TREND_SINGLE_UP:
+    case TREND_SINGLE_DOWN: return NO_CONNECT_SINGLE_TREND_ESCALATION_TIME;
+    case TREND_DOUBLE_UP:
+    case TREND_DOUBLE_DOWN: return NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+    default: return NO_CONNECT_ESCALATION_TIME;
+  }
+}
+
 static void update_alert_label_ui() {
   if (s_alert_type == ALERT_NO_ALERT) {
     text_layer_set_text(s_alert_layer, "");
@@ -194,7 +211,7 @@ static void update_glucose_ui() {
   }
 
   // Set color based on freshness
-  int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+  int32_t timer_time = get_missing_glucose_timeout();
   if (s_update_time > 0 && (time(NULL) - s_update_time) > timer_time / 1000) {
     text_layer_set_text_color(s_glucose_layer, GColorRed);
   } else {
@@ -280,7 +297,10 @@ Called via the s_alert_timer every ALERT_*_INTERVAL as long as the respective al
 static void alert_handler(void *data) {
 
   // If no alert, do nothing. This can happen when the alert is cleared while the timer callback is still pending.
-  if (s_alert_type == ALERT_NO_ALERT) return;
+  if (s_alert_type == ALERT_NO_ALERT) {
+    s_alert_timer = NULL;
+    return;
+  }
 
   time_t seconds_since_snooze = time(NULL) - s_snooze_time;
   int snooze_limit = get_snooze_duration(s_alert_type);
@@ -298,7 +318,7 @@ static void alert_handler(void *data) {
     }
   }
 
-  s_alert_timer = app_timer_register(30000, alert_handler, NULL);
+  s_alert_timer = app_timer_register(get_alert_interval(s_alert_type), alert_handler, NULL);
   update_alert_label_ui();
   update_snooze_timer_ui();
 }
@@ -309,7 +329,13 @@ Called when a glucose value of 0 is received and after 30 seconds of still havin
 
 static void no_value_alert_timer_callback(void *data) {
   s_no_value_alert_timer = NULL;
-  if (s_glucose == 0) {
+  if (s_glucose == 0 && s_alert_type != ALERT_NO_VALUE) {
+    // Stop the timer of a previous alert, otherwise two alert timers would run in parallel
+    if (s_alert_timer) {
+      app_timer_cancel(s_alert_timer);
+      s_alert_timer = NULL;
+    }
+    s_snooze_time = 0;
     s_alert_type = ALERT_NO_VALUE;
     alert_handler(NULL);
   }
@@ -485,7 +511,7 @@ static void graph_layer_update_proc(Layer *layer, GContext *ctx) {
   if (s_has_history) {
 
     uint8_t upper = 155; 
-    for (int i = 0; i < 119; i++) if (s_history[i] > upper) upper = s_history[i];
+    for (int i = 0; i < HISTORY_SIZE; i++) if (s_history[i] > upper) upper = s_history[i];
 
     graphics_context_set_stroke_width(ctx, 1);
     graphics_context_set_stroke_color(ctx, GColorLightGray);
@@ -562,6 +588,17 @@ static void activate_fitness_mode() {
 
 static void inbox_received_callback(DictionaryIterator *iter, void *context) {
 
+  // Handle Message: Trend
+  // Must be handled before the glucose value, because alert checks and timeouts depend on the current trend
+  Tuple *trend_t = dict_find(iter, MESSAGE_KEY_TREND);
+  if(trend_t) {
+    GlucoseTrend old = s_trend;
+    s_trend = (GlucoseTrend)trend_t->value->int32;
+    layer_mark_dirty(s_trend_layer);
+
+    if(s_trend == TREND_DOUBLE_DOWN && old != TREND_DOUBLE_DOWN) vibes_double_pulse();
+  }
+
   // Handle Message: Glucose Value
   Tuple *glucose_t = dict_find(iter, MESSAGE_KEY_GLUCOSE_VALUE);
   if(glucose_t) {
@@ -577,21 +614,11 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       s_missing_glucose_timer_escalate = NULL;
     }
     
-    int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+    int32_t timer_time = get_missing_glucose_timeout();
     s_missing_glucose_timer = app_timer_register(timer_time, missing_glucose_timer_callback, NULL);
 
     update_glucose_ui();
     check_and_trigger_alert();
-  }
-
-  // Handle Message: Trend
-  Tuple *trend_t = dict_find(iter, MESSAGE_KEY_TREND);
-  if(trend_t) {
-    GlucoseTrend old = s_trend;
-    s_trend = (GlucoseTrend)trend_t->value->int32;
-    layer_mark_dirty(s_trend_layer);
-
-    if(s_trend == TREND_DOUBLE_DOWN && old != TREND_DOUBLE_DOWN) vibes_double_pulse();
   }
 
   // Handle Message: History
@@ -656,7 +683,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     // calculate pace only when we have a new distance value
     // because we get new distance only every 100 meters, but time updates every second
     if(fitness_meters > s_fitness_meters && s_fitness_seconds > 0) {
-      s_fitness_pace = (s_fitness_seconds * 1000) / s_fitness_meters;
+      s_fitness_pace = (s_fitness_seconds * 1000) / fitness_meters;
     }
     s_fitness_meters = fitness_meters;
 
@@ -755,7 +782,7 @@ static void main_window_load(Window *window) {
 }
 
 static void main_window_unload(Window *window) {
-  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer);
+  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
   layer_destroy(s_trend_layer); layer_destroy(s_graph_layer);
 }
 
@@ -811,7 +838,7 @@ static void init() {
 
   //check freshness of glucose value and trigger no connect alert if necessary
   if (s_update_time > 0) {
-    int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME; 
+    int32_t timer_time = get_missing_glucose_timeout();
     time_t now = time(NULL);
     if (now - s_update_time > timer_time / 1000) {
       if(now - s_update_time > (timer_time + NO_CONNECT_ESCALATION_TIME) / 1000) { // If even the escalate time has passed, directly escalate to no connect alert
