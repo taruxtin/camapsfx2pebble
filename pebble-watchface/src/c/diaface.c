@@ -30,6 +30,10 @@
 #define ALERT_HYPER_INTERVAL 30000 // milliseconds
 #define ALERT_HYPER_THRESHOLD 100 // mol/l * 10 threshold to trigger hyper alert
 #define ALERT_HYPER_HYSTERESIS 95 // mol/l * 10 threshold to clear hyper alert
+#define ALERT_HYPER_NIGHT_THRESHOLD 130 // mol/l * 10 threshold to trigger hyper alert at night (placeholder, to be confirmed)
+#define ALERT_HYPER_NIGHT_HYSTERESIS 125 // mol/l * 10 threshold to clear hyper alert at night
+#define NIGHT_START_HOUR 23 // night window for the hyper threshold: from 23:00 ...
+#define NIGHT_END_HOUR 7    // ... until 07:00 (hypo alerts are the same day and night)
 
 #define ALERT_NO_CONNECT_SNOOZE_DURATION 1800 // seconds
 #define ALERT_NO_CONNECT_VIBE_PATTERN { .durations = (uint32_t []){ 500, 200, 500 }, .num_segments = 3 }
@@ -102,6 +106,7 @@ static int32_t s_glucose = 0;
 static GlucoseTrend s_trend = TREND_NONE;
 static uint8_t s_history[HISTORY_SIZE];
 static bool s_auto_mode = false;
+static bool s_auto_mode_known = false; // false until a status was received or restored, to not show OFF at first start
 static int s_watch_battery = -1;
 static int s_phone_battery = -1;
 
@@ -299,7 +304,7 @@ static void update_battery_ui() {
 }
 
 static void update_auto_mode_ui() {
-  text_layer_set_text(s_auto_mode_layer, s_auto_mode ? "" : "OFF");
+  text_layer_set_text(s_auto_mode_layer, (!s_auto_mode_known || s_auto_mode) ? "" : "OFF");
 }
 
 
@@ -416,6 +421,20 @@ static void no_value_alert_timer_callback(void *data) {
   }
 }
 
+static bool is_night() {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
+}
+
+static int32_t get_hyper_threshold() {
+  return is_night() ? ALERT_HYPER_NIGHT_THRESHOLD : ALERT_HYPER_THRESHOLD;
+}
+
+static int32_t get_hyper_hysteresis() {
+  return is_night() ? ALERT_HYPER_NIGHT_HYSTERESIS : ALERT_HYPER_HYSTERESIS;
+}
+
 /*
 Called every time a new glucose value is received to check if alert conditions are met and to trigger the corresponding alert.
 */
@@ -444,7 +463,7 @@ static void check_and_trigger_alert() {
     if(s_glucose < ALERT_HYPO_STRONG_THRESHOLD) new_type = ALERT_HYPO_STRONG;
     else if(s_glucose < ALERT_HYPO_MILD_THRESHOLD) new_type = ALERT_HYPO_MILD;
     else if(s_trend == TREND_DOUBLE_DOWN && s_glucose < ALERT_FALLING_URGENT_THRESHOLD) new_type = ALERT_FALLING_URGENT;
-    else if(s_glucose > ALERT_HYPER_THRESHOLD) new_type = ALERT_HYPER;
+    else if(s_glucose > get_hyper_threshold()) new_type = ALERT_HYPER;
     else new_type = ALERT_NO_ALERT;
   }
 
@@ -456,7 +475,7 @@ static void check_and_trigger_alert() {
     else if (old_type == ALERT_HYPO_MILD && new_type == ALERT_NO_ALERT && s_glucose < ALERT_HYPO_MILD_HYSTERESIS) stay_in_old = true;
     else if (old_type == ALERT_HYPO_STRONG && new_type == ALERT_NO_ALERT && s_glucose < ALERT_HYPO_MILD_HYSTERESIS) stay_in_old = true;
     else if (old_type == ALERT_FALLING_URGENT && new_type == ALERT_NO_ALERT && (s_glucose < ALERT_FALLING_URGENT_HYSTERESIS && s_trend == TREND_DOUBLE_DOWN)) stay_in_old = true;
-    else if (old_type == ALERT_HYPER && new_type == ALERT_NO_ALERT && s_glucose > ALERT_HYPER_HYSTERESIS) stay_in_old = true;
+    else if (old_type == ALERT_HYPER && new_type == ALERT_NO_ALERT && s_glucose > get_hyper_hysteresis()) stay_in_old = true;
   }
 
   if (!stay_in_old) {
@@ -723,6 +742,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(auto_mode_t) {
     bool old_state = s_auto_mode;
     s_auto_mode = auto_mode_t->value->int8 == 1;
+    s_auto_mode_known = true;
     update_auto_mode_ui();
     
     if(!s_auto_mode && old_state) {
@@ -905,6 +925,7 @@ static void init() {
   }
   if (persist_exists(PERSIST_KEY_AUTO_MODE_STATUS)) {
     s_auto_mode = persist_read_int(PERSIST_KEY_AUTO_MODE_STATUS) == 1;
+    s_auto_mode_known = true;
   }
   if (persist_exists(PERSIST_KEY_SNOOZE_TIME)) {
     s_snooze_time = (time_t)persist_read_int(PERSIST_KEY_SNOOZE_TIME);
@@ -932,6 +953,9 @@ static void init() {
     } else {
       s_missing_glucose_timer = app_timer_register((timer_time - (now - s_update_time) * 1000), missing_glucose_timer_callback, NULL);
     } 
+  } else {
+    // First start without any stored value: start the same timeout chain, so a NO CONNECT alert follows if no value arrives
+    s_missing_glucose_timer = app_timer_register(get_missing_glucose_timeout(), missing_glucose_timer_callback, NULL);
   }
 
   update_time_and_fitness_ui();
@@ -966,7 +990,7 @@ static void deinit() {
   persist_write_int(PERSIST_KEY_SNOOZE_TIME, (int)s_snooze_time);
   persist_write_int(PERSIST_KEY_WATCH_BATTERY, s_watch_battery);
   persist_write_int(PERSIST_KEY_PHONE_BATTERY, s_phone_battery);
-  persist_write_int(PERSIST_KEY_AUTO_MODE_STATUS, s_auto_mode ? 1 : 0);
+  if (s_auto_mode_known) persist_write_int(PERSIST_KEY_AUTO_MODE_STATUS, s_auto_mode ? 1 : 0);
 
 
   accel_tap_service_unsubscribe();
