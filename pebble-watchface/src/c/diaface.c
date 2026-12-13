@@ -30,7 +30,7 @@
 #define ALERT_HYPER_INTERVAL 30000 // milliseconds
 #define ALERT_HYPER_THRESHOLD 100 // mol/l * 10 threshold to trigger hyper alert
 #define ALERT_HYPER_HYSTERESIS 95 // mol/l * 10 threshold to clear hyper alert
-#define ALERT_HYPER_NIGHT_THRESHOLD 130 // mol/l * 10 threshold to trigger hyper alert at night (placeholder, to be confirmed)
+#define ALERT_HYPER_NIGHT_THRESHOLD 130 // mol/l * 10 threshold to trigger hyper alert at night 
 #define ALERT_HYPER_NIGHT_HYSTERESIS 125 // mol/l * 10 threshold to clear hyper alert at night
 #define NIGHT_START_HOUR 23 // night window for the hyper threshold: from 23:00 ...
 #define NIGHT_END_HOUR 7    // ... until 07:00 (hypo alerts are the same day and night)
@@ -90,7 +90,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer, *s_pace_layer;
-static Layer *s_trend_layer, *s_graph_layer;
+static Layer *s_trend_layer, *s_graph_layer, *s_night_layer;
 
 // buffer to hold the displayed text 
 static char s_glucose_buffer[16], s_battery_watch_buffer[16], s_battery_phone_buffer[16], s_alert_buffer[32], s_auto_mode_buffer[16], s_snooze_buffer[16];
@@ -242,6 +242,12 @@ static int32_t get_missing_glucose_timeout() {
   }
 }
 
+static bool is_night() {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
+}
+
 static void update_alert_label_ui() {
   if (s_alert_type == ALERT_NO_ALERT) {
     text_layer_set_text(s_alert_layer, "");
@@ -310,6 +316,8 @@ static void update_auto_mode_ui() {
 
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
+
+  layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
 
   if(s_fitness_update_time > 0) { // We are in fitness mode, show fitness data instead of time and date
     static char pace_text[16]; 
@@ -419,12 +427,6 @@ static void no_value_alert_timer_callback(void *data) {
     s_alert_type = ALERT_NO_VALUE;
     alert_handler(NULL);
   }
-}
-
-static bool is_night() {
-  time_t now = time(NULL);
-  struct tm *t = localtime(&now);
-  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
 }
 
 static int32_t get_hyper_threshold() {
@@ -622,6 +624,15 @@ static void graph_layer_update_proc(Layer *layer, GContext *ctx) {
       );
     }
   }
+}
+
+// Small crescent moon, shown while the night hyper threshold is active
+static void night_layer_update_proc(Layer *layer, GContext *ctx) {
+  if (!is_night()) return;
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_circle(ctx, GPoint(6, 7), 6);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_circle(ctx, GPoint(9, 5), 5);
 }
 
 static void draw_arrow_head(GContext *ctx, GPoint end, int dx, int dy) {
@@ -822,6 +833,10 @@ static void main_window_load(Window *window) {
   layer_set_update_proc(s_trend_layer, trend_layer_update_proc);
   layer_add_child(root, s_trend_layer);
 
+  s_night_layer = layer_create(GRect(46, 3, 14, 14));
+  layer_set_update_proc(s_night_layer, night_layer_update_proc);
+  layer_add_child(root, s_night_layer);
+
   s_battery_phone_layer = text_layer_create(GRect(bounds.size.w - 42, 2, 40, 15));
   text_layer_set_background_color(s_battery_phone_layer, GColorClear);
   text_layer_set_font(s_battery_phone_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
@@ -886,7 +901,7 @@ static void main_window_load(Window *window) {
 
 static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
-  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer);
+  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_night_layer);
 }
 
 static void init() {
