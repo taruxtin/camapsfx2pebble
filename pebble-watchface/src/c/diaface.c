@@ -114,13 +114,55 @@ static time_t s_last_phone_battery_alert_time = 0;
 static time_t s_fitness_update_time = 0;
 static int s_fitness_meters = 0;
 static int s_fitness_seconds = 0;
-static int s_fitness_seconds_at_last_update = 0;
-static int s_fitness_pace = 0; // seconds per km, calculated from meters and seconds
+static int s_fitness_pace = 0; // current pace in seconds per km, calculated over the last PACE_WINDOW_SECONDS
+
+// Ring buffer of (elapsed seconds, meters) samples, one per received distance increase, for the current pace
+#define PACE_WINDOW_SECONDS 60 // pace is calculated over at least this time span (smoothing)
+#define PACE_SAMPLES 32
+static int s_pace_sample_seconds[PACE_SAMPLES];
+static int s_pace_sample_meters[PACE_SAMPLES];
+static int s_pace_sample_count = 0; // total samples added since reset
 
 static AlertType s_alert_type = ALERT_NO_ALERT;
 
 static int s_tap_count = 0;
 static uint64_t s_last_tap_time = 0;
+
+// ============================================================================
+// Fitness pace
+// ============================================================================
+static void reset_pace() {
+  s_pace_sample_count = 0;
+  s_fitness_pace = 0;
+}
+
+/*
+Adds a sample at a distance increase and calculates the current pace from the newest sample
+and the newest older sample that is at least PACE_WINDOW_SECONDS back.
+At the start of a workout (not enough history yet) the oldest available sample is used,
+or the average pace since start if there is only one sample.
+*/
+static void add_pace_sample(int seconds, int meters) {
+  int newest = s_pace_sample_count % PACE_SAMPLES;
+  s_pace_sample_seconds[newest] = seconds;
+  s_pace_sample_meters[newest] = meters;
+  s_pace_sample_count++;
+
+  int available = s_pace_sample_count < PACE_SAMPLES ? s_pace_sample_count : PACE_SAMPLES;
+  int ref = -1;
+  for (int back = 1; back < available; back++) {
+    ref = (newest - back + PACE_SAMPLES) % PACE_SAMPLES;
+    if (seconds - s_pace_sample_seconds[ref] >= PACE_WINDOW_SECONDS) break;
+  }
+
+  if (ref >= 0) {
+    int d_meters = meters - s_pace_sample_meters[ref];
+    int d_seconds = seconds - s_pace_sample_seconds[ref];
+    if (d_meters > 0 && d_seconds > 0) s_fitness_pace = (d_seconds * 1000) / d_meters;
+  } else if (meters > 0) {
+    s_fitness_pace = (seconds * 1000) / meters;
+  }
+}
 
 // ============================================================================
 // UI Updates
@@ -269,6 +311,7 @@ static void update_time_and_fitness_ui() {
       s_fitness_seconds = 0;
       s_fitness_meters = 0;
       s_fitness_update_time = 0;
+      reset_pace();
       text_layer_set_text(s_pace_layer, "");
       text_layer_set_text(s_date_layer, "");
       text_layer_set_text(s_time_layer, "");
@@ -680,10 +723,13 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(fitness_meters_t) {
     int fitness_meters = fitness_meters_t->value->int32;
 
-    // calculate pace only when we have a new distance value
-    // because we get new distance only every 100 meters, but time updates every second
+    // A smaller distance means a new workout was started
+    if(fitness_meters < s_fitness_meters) reset_pace();
+
+    // calculate pace only when we have a new distance value,
+    // because distance changes in steps, but time updates every second
     if(fitness_meters > s_fitness_meters && s_fitness_seconds > 0) {
-      s_fitness_pace = (s_fitness_seconds * 1000) / fitness_meters;
+      add_pace_sample(s_fitness_seconds, fitness_meters);
     }
     s_fitness_meters = fitness_meters;
 
