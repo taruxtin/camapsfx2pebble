@@ -61,6 +61,21 @@ You can build the Pebble apps using the [Pebble SDK](https://github.com/pebble-d
 *   **Snoozer:** Navigate to `/pebble-snoozer` and run `pebble build`. Install the resulting `.pbw` file.
 *   Alternatively, you can sideload the `.pbw` files directly via the Pebble/Rebble app.
 
+### 3. Test in the Emulator (without the Android App)
+`tools/mock_companion.py` mocks the Android app and sends glucose value, trend, history, phone battery and auto mode to the watchface running in the emulator.
+
+```sh
+cd pebble-watchface
+pebble build && pebble install --emulator basalt
+# libpebble2 ships with pebble-tool, so use its Python interpreter:
+~/.local/share/uv/tools/pebble-tool/bin/python ../tools/mock_companion.py --glucose 3.6 --trend DOUBLE_DOWN --curve falling --battery 15 --auto 0
+pebble screenshot --emulator basalt
+```
+
+Options: `--glucose` (mmol/L), `--trend` (`DOUBLE_UP` … `DOUBLE_DOWN`, `NONE`), `--curve` (`sine`, `rising`, `falling`, `low`), `--battery`, `--auto` (0/1), `--snooze`, `--loop N` (resend every N seconds).
+
+If `pebble install --emulator` fails with `Connection refused` on a machine without IPv6, pypkjs could not open its websocket on `::`. Changing `WSGIServer(("", self.port)` to `WSGIServer(("0.0.0.0", self.port)` in `pypkjs/runner/websocket.py` of the pebble-tool installation fixes it.
+
 ## Architecture
 
 ### Communication API (AppMessage)
