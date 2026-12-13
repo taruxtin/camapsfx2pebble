@@ -160,12 +160,9 @@ class WatchfaceScenarios(unittest.TestCase):
         img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
         self.assertMatchesGolden(img, "falling-urgent")
 
-    @unittest.expectedFailure
     def test_falling_urgent_first_reading(self):
-        # Known bug: inbox_received_callback evaluates the alert as soon as
-        # GLUCOSE_VALUE is read, before TREND from the same message is applied.
-        # The first DOUBLE_DOWN reading is therefore checked with the old trend
-        # and "!!!" only appears with the next reading.
+        # The alert must use the trend from the same message: the first
+        # DOUBLE_DOWN reading below 4.5 already shows "!!!" (fixed in PR #3).
         img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
         self.assertMatchesGolden(img, "falling-urgent", owner=False)
 
