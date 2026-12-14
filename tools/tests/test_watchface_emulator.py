@@ -1,0 +1,256 @@
+"""End-to-end tests: watchface in the Pebble emulator, fed by the companion mock.
+
+Each test sends a scenario via tools/mock_companion.py, takes an emulator
+screenshot and compares the upper half (graph, glucose value, trend, alerts,
+batteries; the clock is excluded) with a reference image in golden/.
+
+Run (needs pebble-tool and SDK installed; uses pebble-tool's Python for libpebble2):
+  ~/.local/share/uv/tools/pebble-tool/bin/python -m unittest discover -s tools/tests -v
+
+Environment variables:
+  UPDATE_GOLDEN=1    write the current screenshots as new reference images
+  PEBBLE_PLATFORM    emulator platform (default: basalt)
+  SKIP_INSTALL=1     use the already running emulator with the app installed
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from PIL import Image, ImageChops
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+WATCHFACE = os.path.join(REPO, "pebble-watchface")
+GOLDEN = os.path.join(HERE, "golden")
+OUTPUT = os.path.join(HERE, "output")
+sys.path.insert(0, os.path.dirname(HERE))
+
+import mock_companion  # noqa: E402
+
+PLATFORM = os.environ.get("PEBBLE_PLATFORM", "basalt")
+PEBBLE = shutil.which("pebble") or os.path.expanduser("~/.local/bin/pebble")
+UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
+SETTLE = 1.5  # seconds for the watch to process a message and redraw
+
+BLACK = (0, 0, 0)
+
+
+# Emulator screenshots use the display's colour profile (e.g. GColorRed is
+# roughly (230, 100, 100)), so colours are matched by hue, not exactly.
+def is_red(px):
+    r, g, b = px
+    return r > 180 and g < 140 and b < 140
+
+
+def is_blue(px):
+    r, g, b = px
+    return b > 150 and r < 100
+
+mock = None
+
+
+def pebble(*args, timeout=180):
+    return subprocess.run([PEBBLE, *args], cwd=WATCHFACE, check=True, timeout=timeout,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+DAY_TIME = "12:00:00"     # thresholds differ at night (23-7), so pin the clock
+NIGHT_TIME = "23:30:00"
+
+
+def set_clock(hms):
+    pebble("emu-set-time", "--emulator", PLATFORM, hms, timeout=60)
+    time.sleep(1)
+
+
+def setUpModule():
+    global mock
+    if os.environ.get("SKIP_INSTALL") != "1":
+        pebble("build")
+        pebble("install", "--emulator", PLATFORM)
+        time.sleep(3)
+    set_clock(DAY_TIME)
+    mock = mock_companion.MockCompanion()
+
+
+def tearDownModule():
+    if mock:
+        mock.close()
+
+
+def screenshot():
+    fd, path = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    pebble("screenshot", "--emulator", PLATFORM, "--no-open", path, timeout=60)
+    img = Image.open(path).convert("RGB")
+    img.load()
+    os.remove(path)
+    return img
+
+
+def upper_half(img, mask=None):
+    w, h = img.size
+    top = img.crop((0, 0, w, h // 2))
+    if mask:  # blank out a region whose content depends on timing
+        top.paste((255, 255, 255), mask)
+    return top
+
+
+def snooze_box(img):
+    """Area of the snooze countdown text layer (see main_window_load)."""
+    w, h = img.size
+    return (w - 50, h // 2 - 18, w - 5, h // 2 - 3)
+
+
+def pixels(img):
+    data = img.tobytes()
+    return [tuple(data[i:i + 3]) for i in range(0, len(data), 3)]
+
+
+def count_color(img, match, box=None):
+    region = img.crop(box) if box else img
+    return sum(1 for px in pixels(region) if match(px))
+
+
+class WatchfaceScenarios(unittest.TestCase):
+
+    def setUp(self):
+        # Neutral baseline so alert/snooze state from previous tests is cleared.
+        mock.send_reading(glucose=6.0, trend="FLAT", battery=80, auto=1, curve="sine")
+        time.sleep(SETTLE)
+
+    def show(self, **reading):
+        mock.send_reading(**reading)
+        time.sleep(SETTLE)
+        return screenshot()
+
+    def assertMatchesGolden(self, img, name, mask=None, owner=True):
+        """owner=False: compare only, never (re)write the reference image."""
+        top = upper_half(img, mask)
+        path = os.path.join(GOLDEN, f"{PLATFORM}-{name}.png")
+        if owner and (UPDATE or not os.path.exists(path)):
+            os.makedirs(GOLDEN, exist_ok=True)
+            top.save(path)
+            if not UPDATE:
+                self.fail(f"No reference image yet, created {path}. Check it and run again.")
+            return
+        expected = Image.open(path).convert("RGB")
+        diff = ImageChops.difference(top, expected)
+        if diff.getbbox() is not None:
+            os.makedirs(OUTPUT, exist_ok=True)
+            actual_path = os.path.join(OUTPUT, f"{PLATFORM}-{name}-actual.png")
+            img.save(actual_path)
+            changed = sum(1 for px in pixels(diff) if px != BLACK)
+            self.fail(f"{name}: {changed} pixels differ from {path} (screenshot: {actual_path})")
+
+    # --- Scenarios -------------------------------------------------------
+
+    def test_in_range(self):
+        img = self.show(glucose=7.4, trend="FORTY_FIVE_UP", curve="sine")
+        top = upper_half(img)
+        self.assertGreater(count_color(top, is_blue), 50, "graph in target range should be blue")
+        self.assertMatchesGolden(img, "in-range")
+
+    def test_hypo_mild(self):
+        img = self.show(glucose=3.6, trend="SINGLE_DOWN", curve="falling")
+        self.assertMatchesGolden(img, "hypo-mild")
+
+    def test_hypo_strong(self):
+        img = self.show(glucose=2.8, trend="FLAT", curve="low")
+        self.assertMatchesGolden(img, "hypo-strong")
+
+    def test_falling_urgent(self):
+        # Two consecutive readings, like the phone sends them every few minutes.
+        mock.send_reading(glucose=4.4, trend="DOUBLE_DOWN", curve="falling")
+        time.sleep(SETTLE)
+        img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
+        self.assertMatchesGolden(img, "falling-urgent")
+
+    def test_falling_urgent_first_reading(self):
+        # The alert must use the trend from the same message: the first
+        # DOUBLE_DOWN reading below 4.5 already shows "!!!" (fixed in PR #3).
+        img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
+        self.assertMatchesGolden(img, "falling-urgent", owner=False)
+
+    def test_hyper(self):
+        img = self.show(glucose=12.5, trend="SINGLE_UP", curve="rising")
+        self.assertMatchesGolden(img, "hyper")
+
+    def test_no_value(self):
+        img = self.show(glucose=0.0, trend="NONE", hist=bytes(120))
+        self.assertMatchesGolden(img, "no-value")
+
+    def test_no_value_alert_after_30s(self):
+        # The NO VALUE alert only fires if the sensor sends 0 for 30 seconds.
+        mock.send_reading(glucose=0.0, trend="NONE", hist=bytes(120))
+        time.sleep(31)
+        self.assertMatchesGolden(screenshot(), "no-value-alert")
+
+    def test_auto_mode_off(self):
+        img = self.show(glucose=6.0, trend="FLAT", auto=0)
+        self.assertMatchesGolden(img, "auto-off")
+
+    def test_phone_battery_low(self):
+        img = self.show(glucose=6.0, trend="FLAT", battery=15)
+        w, h = img.size
+        self.assertGreater(count_color(img, is_red, (w // 2, 0, w, 20)), 5,
+                           "phone battery <= 20% should be red")
+        self.assertMatchesGolden(img, "phone-battery-low")
+
+    def test_snooze(self):
+        mock.send_reading(glucose=3.6, trend="FLAT", curve="falling")
+        time.sleep(SETTLE)
+        img = self.show(glucose=3.6, trend="FLAT", curve="falling", snooze=True)
+        # Countdown shows "20 min" or "19 min" depending on timing: check it is
+        # there, compare the rest with the reference.
+        self.assertGreater(count_color(img, lambda px: px == BLACK, snooze_box(img)), 20,
+                           "snooze countdown should be visible")
+        self.assertMatchesGolden(img, "snooze", mask=snooze_box(img))
+
+
+class NightScenarios(WatchfaceScenarios.__base__):
+    """Night (23-7): higher hyper threshold (13.0) and a crescent moon."""
+
+    show = WatchfaceScenarios.show
+    assertMatchesGolden = WatchfaceScenarios.assertMatchesGolden
+
+    def setUp(self):
+        set_clock(NIGHT_TIME)
+        WatchfaceScenarios.setUp(self)
+
+    def tearDown(self):
+        mock.send_reading(glucose=6.0, trend="FLAT", curve="sine")
+        time.sleep(SETTLE)
+        set_clock(DAY_TIME)
+
+    def test_night_no_hyper_below_13(self):
+        img = self.show(glucose=12.5, trend="SINGLE_UP", curve="rising")
+        self.assertMatchesGolden(img, "night-12.5")
+
+    def test_night_hyper_above_13(self):
+        img = self.show(glucose=13.5, trend="SINGLE_UP", curve="rising")
+        self.assertMatchesGolden(img, "night-hyper")
+
+
+class HistoryEncoding(unittest.TestCase):
+    """Unit tests for the mock's history encoding (no emulator needed)."""
+
+    def test_length_and_range(self):
+        for curve in ("sine", "rising", "falling", "low"):
+            h = mock_companion.history(curve, 7.0)
+            self.assertEqual(len(h), 120)
+            self.assertTrue(all(1 <= b <= 255 for b in h))
+
+    def test_last_point_is_current_value(self):
+        self.assertEqual(mock_companion.history("rising", 7.4)[-1], 74)
+
+    def test_clamped(self):
+        self.assertEqual(max(mock_companion.history("falling", 25.0)), 255)
+
+
+if __name__ == "__main__":
+    unittest.main()
