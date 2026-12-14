@@ -329,7 +329,8 @@ static void update_time_and_fitness_ui() {
     if (s_fitness_seconds) s_fitness_seconds = s_fitness_seconds + 1; // the phone sends updates every 15 s, count locally in between
     ui_sport_update(s_fitness_seconds, s_fitness_meters, s_fitness_pace);
 
-    if (time(NULL) - s_fitness_update_time > 15) { // If fitness data is older than 15 seconds, deactivate fitness mode
+    time_t fitness_age = time(NULL) - s_fitness_update_time;
+    if (fitness_age > 15 || fitness_age < 0) { // fitness data older than 15 seconds (or the clock was set back): deactivate fitness mode
       s_fitness_seconds = 0;
       s_fitness_meters = 0;
       s_fitness_update_time = 0;
