@@ -39,7 +39,7 @@ The watchface displays data received from the phone:
 | **NO_CONNECT** | Connection lost (> 5-15 min) | 30 min. | 30 sec. |
 
 ### Strava Activity Monitor (Experimental)
-When Strava is used to record an activity (e.g., running), the activity time, distance, and pace are displayed instead of the standard time and date.
+When Strava is used to record an activity (e.g., running), the lower part switches to a sport view: the current pace is shown as large main value with "min/km" below, distance and elapsed time in one line underneath (from one hour on as h:mm). The glucose area shrinks a bit to make room. Before the first distance is known, the elapsed time is the main value. The view ends 15 seconds after the last workout data.
 
 ### Android App
 !["Android App Screenshot"](docs/android_screenshot.jpeg)
