@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -24,7 +25,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: GlucoseRepository
     private val historyCache = mutableStateListOf<GlucoseReading>()
     private val numValues = mutableStateOf(0)
-    private var lastReading = mutableStateOf(GlucoseReading(0, 0.0, false))
+    private val lastReading = mutableStateOf(GlucoseReading(0, 0.0, false))
 
 
 
@@ -39,7 +40,7 @@ class MainActivity : ComponentActivity() {
     fun loadHistory() {
         val historyList = repository.getHistory()
         numValues.value = historyList.size
-        lastReading = mutableStateOf(historyList.last())
+        lastReading.value = historyList.lastOrNull() ?: GlucoseReading(0, 0.0, false)
 
         historyCache.clear()
         historyCache.addAll(historyList)
@@ -59,7 +60,7 @@ class MainActivity : ComponentActivity() {
         repository = GlucoseRepository(this)
 
         // Receiver registrieren
-        registerReceiver(receiver, IntentFilter("com.example.camapsfx2pebble.NOTIFICATION_UPDATE"), RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(this, receiver, IntentFilter("com.example.camapsfx2pebble.NOTIFICATION_UPDATE"), ContextCompat.RECEIVER_NOT_EXPORTED)
         
         loadHistory()
 

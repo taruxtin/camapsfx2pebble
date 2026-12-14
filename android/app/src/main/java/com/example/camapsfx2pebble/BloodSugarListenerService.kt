@@ -37,6 +37,7 @@ class BloodSugarListenerService : NotificationListenerService() {
     private var dataReceiver: PebbleDataReceiver? = null
     private var dataReceiverWatchApp: PebbleDataReceiver? = null
     private val PEBBLE_WATCHFACE_UUID = UUID.fromString("4d585f01-9d00-42c9-99c1-2da8c0852005")
+    private val AUTO_MODE_ON_TEXTS = listOf("An", "Ein", "On")
     private val PEBBLE_WATCHAPP_UUID = UUID.fromString("aeace0f8-f26b-4eca-be66-c9ebcbe99890")
 
     override fun onCreate() {
@@ -201,10 +202,15 @@ class BloodSugarListenerService : NotificationListenerService() {
         for (i in distinctTexts.indices) {
             val text = distinctTexts[i].trim()
             if (text.matches(Regex("^\\d+([.,]\\d+)?$"))) {
-                glucoseValue = text.replace(",", ".").toDoubleOrNull()
+                // Nur den ersten plausiblen Wert nehmen (mmol/L), andere Zahlen im Layout ignorieren
+                val value = text.replace(",", ".").toDoubleOrNull()
+                if (glucoseValue == null && value != null && value > 0.0 && value < 40.0) {
+                    glucoseValue = value
+                }
             } else if (text.equals("Auto mode", ignoreCase = true) && i + 1 < distinctTexts.size) {
                 // Der Status (z.B. "An" oder "Aus") steht im Layout direkt nach "Auto mode"
-                autoModeStatus = distinctTexts[i + 1].trim() == "An"
+                val status = distinctTexts[i + 1].trim()
+                autoModeStatus = AUTO_MODE_ON_TEXTS.any { status.equals(it, ignoreCase = true) }
             } else if (text.equals("---", ignoreCase = true)) {
                 glucoseValue = 0.0
             }
@@ -223,6 +229,7 @@ class BloodSugarListenerService : NotificationListenerService() {
                 sendLastGlucoseReadingToPebble()
 
                 val intent = Intent("com.example.camapsfx2pebble.NOTIFICATION_UPDATE")
+                intent.setPackage(packageName)
                 intent.putExtra("glucose", glucoseValue)
                 intent.putExtra("autoModeStatus", autoModeStatus)
                 intent.putExtra("timestamp", currentTime)

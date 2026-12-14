@@ -30,6 +30,11 @@
 #define ALERT_HYPER_INTERVAL 30000 // milliseconds
 #define ALERT_HYPER_THRESHOLD 100 // mol/l * 10 threshold to trigger hyper alert
 #define ALERT_HYPER_HYSTERESIS 95 // mol/l * 10 threshold to clear hyper alert
+#define ALERT_HYPER_NIGHT_THRESHOLD 130 // mol/l * 10 threshold to trigger hyper alert at night 
+#define ALERT_HYPER_NIGHT_HYSTERESIS 125 // mol/l * 10 threshold to clear hyper alert at night
+#define NIGHT_START_HOUR 23 // night window for the hyper threshold: from 23:00 ...
+#define NIGHT_END_HOUR 7    // ... until 07:00 (hypo alerts are the same day and night)
+#define ALERT_NIGHT_SNOOZE_DURATION 5400 // seconds, snooze started at night for hyper, no connect and no value alerts
 
 #define ALERT_NO_CONNECT_SNOOZE_DURATION 1800 // seconds
 #define ALERT_NO_CONNECT_VIBE_PATTERN { .durations = (uint32_t []){ 500, 200, 500 }, .num_segments = 3 }
@@ -86,7 +91,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer, *s_pace_layer;
-static Layer *s_trend_layer, *s_graph_layer;
+static Layer *s_trend_layer, *s_graph_layer, *s_night_layer;
 
 // buffer to hold the displayed text 
 static char s_glucose_buffer[16], s_battery_watch_buffer[16], s_battery_phone_buffer[16], s_alert_buffer[32], s_auto_mode_buffer[16], s_snooze_buffer[16];
@@ -102,6 +107,7 @@ static int32_t s_glucose = 0;
 static GlucoseTrend s_trend = TREND_NONE;
 static uint8_t s_history[HISTORY_SIZE];
 static bool s_auto_mode = false;
+static bool s_auto_mode_known = false; // false until a status was received or restored, to not show OFF at first start
 static int s_watch_battery = -1;
 static int s_phone_battery = -1;
 
@@ -114,8 +120,16 @@ static time_t s_last_phone_battery_alert_time = 0;
 static time_t s_fitness_update_time = 0;
 static int s_fitness_meters = 0;
 static int s_fitness_seconds = 0;
-static int s_fitness_seconds_at_last_update = 0;
-static int s_fitness_pace = 0; // seconds per km, calculated from meters and seconds
+static int s_fitness_pace = 0; // current pace in seconds per km, 0 = not yet known (shown as --:--)
+
+// Ring buffer of (elapsed seconds, meters) samples, one per received distance increase, for the current pace
+#define PACE_WINDOW_SECONDS 60 // pace is calculated over at least this time span (smoothing)
+#define PACE_SAMPLES 64
+#define PACE_WORKOUT_START_SECONDS 10 // the phone always sends during the first seconds of a workout
+static int s_pace_sample_seconds[PACE_SAMPLES];
+static int s_pace_sample_meters[PACE_SAMPLES];
+static int s_pace_sample_count = 0; // total samples added since reset
+static bool s_pace_anchored = false; // true if the workout start (0 s, 0 m) is the first sample
 
 static AlertType s_alert_type = ALERT_NO_ALERT;
 
@@ -123,9 +137,89 @@ static int s_tap_count = 0;
 static uint64_t s_last_tap_time = 0;
 
 // ============================================================================
+// Fitness pace
+// ============================================================================
+static void reset_pace() {
+  s_pace_sample_count = 0;
+  s_pace_anchored = false;
+  s_fitness_pace = 0;
+}
+
+static void store_pace_sample(int seconds, int meters) {
+  int idx = s_pace_sample_count % PACE_SAMPLES;
+  s_pace_sample_seconds[idx] = seconds;
+  s_pace_sample_meters[idx] = meters;
+  s_pace_sample_count++;
+}
+
+/*
+Called with every received workout time. At the start of a workout the start point (0 s, 0 m) is added,
+so the pace is available right away (average since start, which is the current pace at this point).
+If the watchface starts during a running workout there is no start point: the pace stays unknown (--:--)
+until PACE_WINDOW_SECONDS of own data are collected.
+*/
+static void pace_on_workout_seconds(int seconds) {
+  // A clearly smaller time means a new workout was started
+  if (seconds + 30 < s_fitness_seconds) reset_pace();
+
+  if (s_pace_sample_count == 0 && seconds < PACE_WORKOUT_START_SECONDS) {
+    store_pace_sample(0, 0);
+    s_pace_anchored = true;
+  }
+}
+
+/*
+Adds a sample at a distance increase and calculates the current pace from the newest sample
+and the newest older sample that is at least PACE_WINDOW_SECONDS back.
+*/
+static void add_pace_sample(int seconds, int meters) {
+  store_pace_sample(seconds, meters);
+  int newest = (s_pace_sample_count - 1) % PACE_SAMPLES;
+
+  int available = s_pace_sample_count < PACE_SAMPLES ? s_pace_sample_count : PACE_SAMPLES;
+  int ref = -1;
+  bool window_reached = false;
+  for (int back = 1; back < available; back++) {
+    ref = (newest - back + PACE_SAMPLES) % PACE_SAMPLES;
+    if (seconds - s_pace_sample_seconds[ref] >= PACE_WINDOW_SECONDS) {
+      window_reached = true;
+      break;
+    }
+  }
+
+  // Window not yet full: only use the oldest sample if it is the workout start, or if the buffer is full
+  bool anchor_in_buffer = s_pace_anchored && s_pace_sample_count <= PACE_SAMPLES;
+  if (ref < 0 || !(window_reached || anchor_in_buffer || s_pace_sample_count > PACE_SAMPLES)) {
+    s_fitness_pace = 0;
+    return;
+  }
+
+  int d_meters = meters - s_pace_sample_meters[ref];
+  int d_seconds = seconds - s_pace_sample_seconds[ref];
+  if (d_meters > 0 && d_seconds > 0) s_fitness_pace = (d_seconds * 1000) / d_meters;
+}
+
+// ============================================================================
 // UI Updates
 // ============================================================================
+static bool is_night_at(time_t when) {
+  struct tm *t = localtime(&when);
+  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
+}
+
+static bool is_night() {
+  return is_night_at(time(NULL));
+}
+
+/*
+Snooze duration in seconds. A snooze started at night lasts ALERT_NIGHT_SNOOZE_DURATION for all alerts
+except the hypo alerts (mild, strong, falling urgent), which keep their short snooze for safety.
+*/
 static int get_snooze_duration(AlertType type) {
+  bool night_snooze = s_snooze_time != 0 && is_night_at(s_snooze_time);
+  if (night_snooze && (type == ALERT_HYPER || type == ALERT_NO_CONNECT || type == ALERT_NO_VALUE)) {
+    return ALERT_NIGHT_SNOOZE_DURATION;
+  }
   switch(type) {
     case ALERT_FALLING_URGENT: return ALERT_FALLING_URGENT_SNOOZE_DURATION;
     case ALERT_HYPO_MILD: return ALERT_HYPO_MILD_SNOOZE_DURATION;
@@ -146,6 +240,23 @@ static int get_alert_interval(AlertType type) {
     case ALERT_NO_CONNECT: return ALERT_NO_CONNECT_INTERVAL;
     case ALERT_NO_VALUE: return ALERT_NO_VALUE_INTERVAL;
     default: return 30000;
+  }
+}
+
+/*
+Time in milliseconds without a new glucose value until the value is shown as stale (red) and escalation starts.
+The faster the glucose changes, the shorter the timeout.
+*/
+static int32_t get_missing_glucose_timeout() {
+  switch(s_trend) {
+    case TREND_FLAT: return NO_CONNECT_FLAT_TREND_ESCALATION_TIME;
+    case TREND_FORTY_FIVE_UP:
+    case TREND_FORTY_FIVE_DOWN:
+    case TREND_SINGLE_UP:
+    case TREND_SINGLE_DOWN: return NO_CONNECT_SINGLE_TREND_ESCALATION_TIME;
+    case TREND_DOUBLE_UP:
+    case TREND_DOUBLE_DOWN: return NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+    default: return NO_CONNECT_ESCALATION_TIME;
   }
 }
 
@@ -194,7 +305,7 @@ static void update_glucose_ui() {
   }
 
   // Set color based on freshness
-  int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+  int32_t timer_time = get_missing_glucose_timeout();
   if (s_update_time > 0 && (time(NULL) - s_update_time) > timer_time / 1000) {
     text_layer_set_text_color(s_glucose_layer, GColorRed);
   } else {
@@ -211,12 +322,14 @@ static void update_battery_ui() {
 }
 
 static void update_auto_mode_ui() {
-  text_layer_set_text(s_auto_mode_layer, s_auto_mode ? "" : "OFF");
+  text_layer_set_text(s_auto_mode_layer, (!s_auto_mode_known || s_auto_mode) ? "" : "OFF");
 }
 
 
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
+
+  layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
 
   if(s_fitness_update_time > 0) { // We are in fitness mode, show fitness data instead of time and date
     static char pace_text[16]; 
@@ -241,10 +354,13 @@ static void update_time_and_fitness_ui() {
         text_layer_set_text(s_date_layer, "");
 
     if(s_fitness_seconds > 0 && s_fitness_meters > 0) { // Show pace
-      int pace_minutes = s_fitness_pace / 60;
-      int pace_seconds = s_fitness_pace % 60;
-      snprintf(pace_text, sizeof(pace_text), "%d:%02d pace", pace_minutes, pace_seconds);
-      text_layer_set_text(s_pace_layer, pace_text);
+      if (s_fitness_pace > 0) {
+        int pace_minutes = s_fitness_pace / 60;
+        int pace_seconds = s_fitness_pace % 60;
+        snprintf(pace_text, sizeof(pace_text), "%d:%02d pace", pace_minutes, pace_seconds);
+        text_layer_set_text(s_pace_layer, pace_text);
+      } else
+        text_layer_set_text(s_pace_layer, "--:-- pace");
     } else
         text_layer_set_text(s_pace_layer, "");
     
@@ -252,6 +368,7 @@ static void update_time_and_fitness_ui() {
       s_fitness_seconds = 0;
       s_fitness_meters = 0;
       s_fitness_update_time = 0;
+      reset_pace();
       text_layer_set_text(s_pace_layer, "");
       text_layer_set_text(s_date_layer, "");
       text_layer_set_text(s_time_layer, "");
@@ -280,7 +397,10 @@ Called via the s_alert_timer every ALERT_*_INTERVAL as long as the respective al
 static void alert_handler(void *data) {
 
   // If no alert, do nothing. This can happen when the alert is cleared while the timer callback is still pending.
-  if (s_alert_type == ALERT_NO_ALERT) return;
+  if (s_alert_type == ALERT_NO_ALERT) {
+    s_alert_timer = NULL;
+    return;
+  }
 
   time_t seconds_since_snooze = time(NULL) - s_snooze_time;
   int snooze_limit = get_snooze_duration(s_alert_type);
@@ -298,7 +418,7 @@ static void alert_handler(void *data) {
     }
   }
 
-  s_alert_timer = app_timer_register(30000, alert_handler, NULL);
+  s_alert_timer = app_timer_register(get_alert_interval(s_alert_type), alert_handler, NULL);
   update_alert_label_ui();
   update_snooze_timer_ui();
 }
@@ -309,10 +429,24 @@ Called when a glucose value of 0 is received and after 30 seconds of still havin
 
 static void no_value_alert_timer_callback(void *data) {
   s_no_value_alert_timer = NULL;
-  if (s_glucose == 0) {
+  if (s_glucose == 0 && s_alert_type != ALERT_NO_VALUE) {
+    // Stop the timer of a previous alert, otherwise two alert timers would run in parallel
+    if (s_alert_timer) {
+      app_timer_cancel(s_alert_timer);
+      s_alert_timer = NULL;
+    }
+    s_snooze_time = 0;
     s_alert_type = ALERT_NO_VALUE;
     alert_handler(NULL);
   }
+}
+
+static int32_t get_hyper_threshold() {
+  return is_night() ? ALERT_HYPER_NIGHT_THRESHOLD : ALERT_HYPER_THRESHOLD;
+}
+
+static int32_t get_hyper_hysteresis() {
+  return is_night() ? ALERT_HYPER_NIGHT_HYSTERESIS : ALERT_HYPER_HYSTERESIS;
 }
 
 /*
@@ -343,7 +477,7 @@ static void check_and_trigger_alert() {
     if(s_glucose < ALERT_HYPO_STRONG_THRESHOLD) new_type = ALERT_HYPO_STRONG;
     else if(s_glucose < ALERT_HYPO_MILD_THRESHOLD) new_type = ALERT_HYPO_MILD;
     else if(s_trend == TREND_DOUBLE_DOWN && s_glucose < ALERT_FALLING_URGENT_THRESHOLD) new_type = ALERT_FALLING_URGENT;
-    else if(s_glucose > ALERT_HYPER_THRESHOLD) new_type = ALERT_HYPER;
+    else if(s_glucose > get_hyper_threshold()) new_type = ALERT_HYPER;
     else new_type = ALERT_NO_ALERT;
   }
 
@@ -355,7 +489,7 @@ static void check_and_trigger_alert() {
     else if (old_type == ALERT_HYPO_MILD && new_type == ALERT_NO_ALERT && s_glucose < ALERT_HYPO_MILD_HYSTERESIS) stay_in_old = true;
     else if (old_type == ALERT_HYPO_STRONG && new_type == ALERT_NO_ALERT && s_glucose < ALERT_HYPO_MILD_HYSTERESIS) stay_in_old = true;
     else if (old_type == ALERT_FALLING_URGENT && new_type == ALERT_NO_ALERT && (s_glucose < ALERT_FALLING_URGENT_HYSTERESIS && s_trend == TREND_DOUBLE_DOWN)) stay_in_old = true;
-    else if (old_type == ALERT_HYPER && new_type == ALERT_NO_ALERT && s_glucose > ALERT_HYPER_HYSTERESIS) stay_in_old = true;
+    else if (old_type == ALERT_HYPER && new_type == ALERT_NO_ALERT && s_glucose > get_hyper_hysteresis()) stay_in_old = true;
   }
 
   if (!stay_in_old) {
@@ -440,13 +574,7 @@ static void battery_callback(BatteryChargeState state) {
 static void snooze() {
   if(s_alert_type == ALERT_NO_ALERT) return; 
   
-  int snooze_limit = ALERT_FALLING_URGENT_SNOOZE_DURATION; // Default, will be overridden
-  if(s_alert_type == ALERT_NO_CONNECT) snooze_limit = ALERT_NO_CONNECT_SNOOZE_DURATION;
-  else if(s_alert_type == ALERT_NO_VALUE) snooze_limit = ALERT_NO_VALUE_SNOOZE_DURATION;
-  else if  (s_alert_type == ALERT_HYPO_STRONG) snooze_limit =  ALERT_HYPO_STRONG_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_HYPO_MILD) snooze_limit = ALERT_HYPO_MILD_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_FALLING_URGENT) snooze_limit = ALERT_FALLING_URGENT_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_HYPER) snooze_limit = ALERT_HYPER_SNOOZE_DURATION;
+  int snooze_limit = get_snooze_duration(s_alert_type);
 
   int remains = (snooze_limit - (time(NULL) - s_snooze_time)) / 60;
   if(remains > 0) return; // Still in snooze period
@@ -485,7 +613,7 @@ static void graph_layer_update_proc(Layer *layer, GContext *ctx) {
   if (s_has_history) {
 
     uint8_t upper = 155; 
-    for (int i = 0; i < 119; i++) if (s_history[i] > upper) upper = s_history[i];
+    for (int i = 0; i < HISTORY_SIZE; i++) if (s_history[i] > upper) upper = s_history[i];
 
     graphics_context_set_stroke_width(ctx, 1);
     graphics_context_set_stroke_color(ctx, GColorLightGray);
@@ -502,6 +630,15 @@ static void graph_layer_update_proc(Layer *layer, GContext *ctx) {
       );
     }
   }
+}
+
+// Small crescent moon, shown while the night hyper threshold is active
+static void night_layer_update_proc(Layer *layer, GContext *ctx) {
+  if (!is_night()) return;
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_circle(ctx, GPoint(6, 7), 6);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_circle(ctx, GPoint(9, 5), 5);
 }
 
 static void draw_arrow_head(GContext *ctx, GPoint end, int dx, int dy) {
@@ -562,6 +699,17 @@ static void activate_fitness_mode() {
 
 static void inbox_received_callback(DictionaryIterator *iter, void *context) {
 
+  // Handle Message: Trend
+  // Must be handled before the glucose value, because alert checks and timeouts depend on the current trend
+  Tuple *trend_t = dict_find(iter, MESSAGE_KEY_TREND);
+  if(trend_t) {
+    GlucoseTrend old = s_trend;
+    s_trend = (GlucoseTrend)trend_t->value->int32;
+    layer_mark_dirty(s_trend_layer);
+
+    if(s_trend == TREND_DOUBLE_DOWN && old != TREND_DOUBLE_DOWN) vibes_double_pulse();
+  }
+
   // Handle Message: Glucose Value
   Tuple *glucose_t = dict_find(iter, MESSAGE_KEY_GLUCOSE_VALUE);
   if(glucose_t) {
@@ -577,21 +725,11 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       s_missing_glucose_timer_escalate = NULL;
     }
     
-    int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
+    int32_t timer_time = get_missing_glucose_timeout();
     s_missing_glucose_timer = app_timer_register(timer_time, missing_glucose_timer_callback, NULL);
 
     update_glucose_ui();
     check_and_trigger_alert();
-  }
-
-  // Handle Message: Trend
-  Tuple *trend_t = dict_find(iter, MESSAGE_KEY_TREND);
-  if(trend_t) {
-    GlucoseTrend old = s_trend;
-    s_trend = (GlucoseTrend)trend_t->value->int32;
-    layer_mark_dirty(s_trend_layer);
-
-    if(s_trend == TREND_DOUBLE_DOWN && old != TREND_DOUBLE_DOWN) vibes_double_pulse();
   }
 
   // Handle Message: History
@@ -621,6 +759,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(auto_mode_t) {
     bool old_state = s_auto_mode;
     s_auto_mode = auto_mode_t->value->int8 == 1;
+    s_auto_mode_known = true;
     update_auto_mode_ui();
     
     if(!s_auto_mode && old_state) {
@@ -639,7 +778,9 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   Tuple *fitness_seconds_t = dict_find(iter, MESSAGE_KEY_FITNESS_SECONDS);
   if(fitness_seconds_t) {
 
-    s_fitness_seconds = fitness_seconds_t->value->int32; 
+    int fitness_seconds = fitness_seconds_t->value->int32;
+    pace_on_workout_seconds(fitness_seconds);
+    s_fitness_seconds = fitness_seconds;
 
     bool had_fitness_data = s_fitness_update_time > 0;
     s_fitness_update_time = time(NULL);
@@ -653,10 +794,16 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(fitness_meters_t) {
     int fitness_meters = fitness_meters_t->value->int32;
 
-    // calculate pace only when we have a new distance value
-    // because we get new distance only every 100 meters, but time updates every second
+    // A smaller distance means a new workout was started
+    if(fitness_meters < s_fitness_meters) {
+      reset_pace();
+      pace_on_workout_seconds(s_fitness_seconds); // sets the start point again if we are at the workout start
+    }
+
+    // calculate pace only when we have a new distance value,
+    // because distance changes in steps, but time updates every second
     if(fitness_meters > s_fitness_meters && s_fitness_seconds > 0) {
-      s_fitness_pace = (s_fitness_seconds * 1000) / s_fitness_meters;
+      add_pace_sample(s_fitness_seconds, fitness_meters);
     }
     s_fitness_meters = fitness_meters;
 
@@ -691,6 +838,10 @@ static void main_window_load(Window *window) {
   s_trend_layer = layer_create(GRect(bounds.size.w - 50, 0, 35, half_height));
   layer_set_update_proc(s_trend_layer, trend_layer_update_proc);
   layer_add_child(root, s_trend_layer);
+
+  s_night_layer = layer_create(GRect(46, 3, 14, 14));
+  layer_set_update_proc(s_night_layer, night_layer_update_proc);
+  layer_add_child(root, s_night_layer);
 
   s_battery_phone_layer = text_layer_create(GRect(bounds.size.w - 42, 2, 40, 15));
   text_layer_set_background_color(s_battery_phone_layer, GColorClear);
@@ -755,8 +906,8 @@ static void main_window_load(Window *window) {
 }
 
 static void main_window_unload(Window *window) {
-  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer);
-  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer);
+  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
+  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_night_layer);
 }
 
 static void init() {
@@ -795,6 +946,7 @@ static void init() {
   }
   if (persist_exists(PERSIST_KEY_AUTO_MODE_STATUS)) {
     s_auto_mode = persist_read_int(PERSIST_KEY_AUTO_MODE_STATUS) == 1;
+    s_auto_mode_known = true;
   }
   if (persist_exists(PERSIST_KEY_SNOOZE_TIME)) {
     s_snooze_time = (time_t)persist_read_int(PERSIST_KEY_SNOOZE_TIME);
@@ -811,7 +963,7 @@ static void init() {
 
   //check freshness of glucose value and trigger no connect alert if necessary
   if (s_update_time > 0) {
-    int32_t timer_time = (s_trend == TREND_FLAT) ? NO_CONNECT_FLAT_TREND_ESCALATION_TIME : (s_trend == TREND_SINGLE_UP || s_trend == TREND_SINGLE_DOWN) ? NO_CONNECT_SINGLE_TREND_ESCALATION_TIME : NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME; 
+    int32_t timer_time = get_missing_glucose_timeout();
     time_t now = time(NULL);
     if (now - s_update_time > timer_time / 1000) {
       if(now - s_update_time > (timer_time + NO_CONNECT_ESCALATION_TIME) / 1000) { // If even the escalate time has passed, directly escalate to no connect alert
@@ -822,6 +974,9 @@ static void init() {
     } else {
       s_missing_glucose_timer = app_timer_register((timer_time - (now - s_update_time) * 1000), missing_glucose_timer_callback, NULL);
     } 
+  } else {
+    // First start without any stored value: start the same timeout chain, so a NO CONNECT alert follows if no value arrives
+    s_missing_glucose_timer = app_timer_register(get_missing_glucose_timeout(), missing_glucose_timer_callback, NULL);
   }
 
   update_time_and_fitness_ui();
@@ -856,7 +1011,7 @@ static void deinit() {
   persist_write_int(PERSIST_KEY_SNOOZE_TIME, (int)s_snooze_time);
   persist_write_int(PERSIST_KEY_WATCH_BATTERY, s_watch_battery);
   persist_write_int(PERSIST_KEY_PHONE_BATTERY, s_phone_battery);
-  persist_write_int(PERSIST_KEY_AUTO_MODE_STATUS, s_auto_mode ? 1 : 0);
+  if (s_auto_mode_known) persist_write_int(PERSIST_KEY_AUTO_MODE_STATUS, s_auto_mode ? 1 : 0);
 
 
   accel_tap_service_unsubscribe();
