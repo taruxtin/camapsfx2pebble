@@ -741,8 +741,8 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     int32_t timer_time = get_missing_glucose_timeout();
     s_missing_glucose_timer = app_timer_register(timer_time, missing_glucose_timer_callback, NULL);
 
+    check_and_trigger_alert(); // first, so a cleared NO CONNECT alert no longer shows N/A
     update_glucose_ui();
-    check_and_trigger_alert();
   }
 
   // Handle Message: History
