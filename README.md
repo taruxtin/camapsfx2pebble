@@ -7,7 +7,9 @@ The system consists of the following components:
 * **Pebble App "Snoozer"**: Allows you to snooze an alarm by pushing a hardware button (e.g. via Quick Launch). A separate app is required because a watchface cannot intercept hardware button presses. It closes itself after 1.5 s at the latest.
 
 ## Functionality
-!["Watchface in range"](docs/watchface_in_range.png) !["Watchface with snoozed hypo alert"](docs/watchface_alert_snoozed.png)
+!["Watchface in different situations"](docs/watchface_screens.png)
+
+*Emulator screenshots: in range, hypo, falling fast, high, no value, auto mode off, snoozed hypo, high at night, sport view, hypo during a workout, graph below the value, low phone battery.*
 
 The watchface displays data received from the phone:
 * **Status row:** battery of the watch (watch icon, left) and phone (phone icon, right), red at <= 10% (watch) and <= 20% (phone). In the middle the age of the glucose value ("jetzt", "3 min"), red when the value is stale. A crescent moon while the night thresholds are active.
