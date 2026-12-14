@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.camapsfx2pebble.domain.GlucoseReading
 import com.example.camapsfx2pebble.domain.WatchfaceColor
+import com.example.camapsfx2pebble.domain.GraphPosition
 import com.example.camapsfx2pebble.ui.components.GlucoseHeader
 import com.example.camapsfx2pebble.ui.components.GlucoseHistoryChart
 import com.example.camapsfx2pebble.ui.components.PermissionRow
@@ -28,6 +29,8 @@ fun ControlPanel(
     onFillWithTestData: () -> Unit,
     backgroundColor: WatchfaceColor,
     onBackgroundColorChange: (WatchfaceColor) -> Unit,
+    graphPosition: GraphPosition,
+    onGraphPositionChange: (GraphPosition) -> Unit,
     isNotificationListenerEnabled: Boolean,
     isBatteryOptimizationIgnored: Boolean,
     numValues: Int,
@@ -101,7 +104,7 @@ fun ControlPanel(
                 elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "Watchface-Farbe", style = MaterialTheme.typography.titleLarge)
+                    Text(text = "Watchface", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Hintergrund der unteren Hälfte, passend zum Armband",
                         style = MaterialTheme.typography.bodyMedium
@@ -124,6 +127,23 @@ fun ControlPanel(
                                             .border(BorderStroke(1.dp, Color.Gray), CircleShape)
                                     )
                                 }
+                            )
+                        }
+                    }
+                    Text(text = "Verlauf", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Hinter der Zahl: grössere Kurve. Unter der Zahl: Wert nie verdeckt.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GraphPosition.entries.forEach { position ->
+                            FilterChip(
+                                selected = position == graphPosition,
+                                onClick = { onGraphPositionChange(position) },
+                                label = { Text(position.label) }
                             )
                         }
                     }

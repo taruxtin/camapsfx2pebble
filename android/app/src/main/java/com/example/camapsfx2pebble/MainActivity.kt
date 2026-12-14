@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.camapsfx2pebble.domain.GlucoseRepository
 import com.example.camapsfx2pebble.domain.GlucoseReading
 import com.example.camapsfx2pebble.domain.WatchfaceColor
+import com.example.camapsfx2pebble.domain.GraphPosition
 import com.example.camapsfx2pebble.ui.ControlPanel
 import com.example.camapsfx2pebble.ui.theme.CamAPSFX2PebbleTheme
 
@@ -33,6 +34,14 @@ class MainActivity : ComponentActivity() {
         WatchfaceColor.save(this, color)
         backgroundColor.value = color
         WatchfaceColor.sendToPebble(this, color)
+    }
+
+    private val graphPosition = mutableStateOf(GraphPosition.BEHIND)
+
+    private fun setGraphPosition(position: GraphPosition) {
+        GraphPosition.save(this, position)
+        graphPosition.value = position
+        GraphPosition.sendToPebble(this, position)
     }
 
 
@@ -72,6 +81,7 @@ class MainActivity : ComponentActivity() {
         
         loadHistory()
         backgroundColor.value = WatchfaceColor.load(this)
+        graphPosition.value = GraphPosition.load(this)
 
 
 
@@ -111,6 +121,8 @@ class MainActivity : ComponentActivity() {
                         onFillWithTestData = { fillWithTestData() },
                         backgroundColor = backgroundColor.value,
                         onBackgroundColorChange = { setBackgroundColor(it) },
+                        graphPosition = graphPosition.value,
+                        onGraphPositionChange = { setGraphPosition(it) },
                         isNotificationListenerEnabled = isNotificationListenerEnabled,
                         isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                         numValues = numValues.value,

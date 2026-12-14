@@ -13,7 +13,8 @@ from libpebble2.services.appmessage import AppMessageService, Uint8, Int32, Byte
 
 WATCHFACE_UUID = uuid.UUID("4d585f01-9d00-42c9-99c1-2da8c0852005")
 KEY = dict(GLUCOSE_VALUE=0, AUTO_MODE_STATUS=1, TIMESTAMP=2, HISTORY=3, TREND=4,
-           AWAIT_VALUES=5, PHONE_BATTERY=6, SNOOZE=7, FITNESS_METERS=8, FITNESS_SECONDS=9, BACKGROUND_COLOR=10)
+           AWAIT_VALUES=5, PHONE_BATTERY=6, SNOOZE=7, FITNESS_METERS=8, FITNESS_SECONDS=9, BACKGROUND_COLOR=10,
+           GRAPH_BELOW=11)
 TRENDS = ["DOUBLE_UP", "SINGLE_UP", "FORTY_FIVE_UP", "FLAT", "FORTY_FIVE_DOWN",
           "SINGLE_DOWN", "DOUBLE_DOWN", "NONE"]
 
@@ -85,6 +86,10 @@ class MockCompanion:
     def send_background(self, argb):
         """Background color of the lower half as Pebble GColor ARGB8 (e.g. 0xC0 black, 0xFC yellow)."""
         self.send({KEY["BACKGROUND_COLOR"]: Int32(argb)})
+
+    def send_graph_below(self, below):
+        """Graph position: below the glucose value (True) or behind it (False, default)."""
+        self.send({KEY["GRAPH_BELOW"]: Int32(1 if below else 0)})
 
     def close(self):
         self.svc.shutdown()
