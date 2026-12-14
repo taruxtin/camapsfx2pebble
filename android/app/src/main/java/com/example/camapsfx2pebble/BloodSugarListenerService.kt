@@ -57,6 +57,9 @@ class BloodSugarListenerService : NotificationListenerService() {
                 val await = dict?.getInteger(PebbleAppMessageKeys.AWAIT_VALUES.ordinal)
                 if (await != null && ::lastGlucoseReading.isInitialized && lastGlucoseReading.timestamp > (System.currentTimeMillis() - 300000)) {
                     sendLastGlucoseReadingToPebble()
+                } else if (await != null) {
+                    // No fresh value to send: send at least the background color
+                    WatchfaceColor.sendToPebble(context, WatchfaceColor.load(context))
                 }
             }
         }

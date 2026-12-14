@@ -92,7 +92,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer, *s_pace_layer;
-static Layer *s_trend_layer, *s_graph_layer, *s_night_layer;
+static Layer *s_trend_layer, *s_graph_layer, *s_night_layer, *s_bottom_layer;
 
 // buffer to hold the displayed text 
 static char s_glucose_buffer[16], s_battery_watch_buffer[16], s_battery_phone_buffer[16], s_alert_buffer[32], s_auto_mode_buffer[16], s_snooze_buffer[16];
@@ -330,6 +330,9 @@ static void update_auto_mode_ui() {
 
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
+
+  // Repaint the whole lower half, so the old time is erased even if only changed areas are redrawn
+  if (s_bottom_layer) layer_mark_dirty(s_bottom_layer);
 
   layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
 
@@ -697,6 +700,12 @@ static void apply_background_color() {
   text_layer_set_text_color(s_time_layer, text_color);
   text_layer_set_text_color(s_pace_layer, text_color);
   text_layer_set_text_color(s_date_layer, text_color);
+  layer_mark_dirty(s_bottom_layer);
+}
+
+static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, s_background_color);
+  graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
 }
 
 // ============================================================================
@@ -847,6 +856,11 @@ static void main_window_load(Window *window) {
   GRect bounds = layer_get_bounds(root);
   int half_height = bounds.size.h / 2;
 
+  // Fills the lower half with the selected color on every redraw
+  s_bottom_layer = layer_create(GRect(0, half_height, bounds.size.w, bounds.size.h - half_height));
+  layer_set_update_proc(s_bottom_layer, bottom_layer_update_proc);
+  layer_add_child(root, s_bottom_layer);
+
   s_graph_layer = layer_create(GRect(0, 0, bounds.size.w, half_height));
   layer_set_update_proc(s_graph_layer, graph_layer_update_proc);
   layer_add_child(root, s_graph_layer);
@@ -931,7 +945,7 @@ static void main_window_load(Window *window) {
 
 static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
-  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_night_layer);
+  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_bottom_layer); layer_destroy(s_night_layer);
 }
 
 static void init() {
