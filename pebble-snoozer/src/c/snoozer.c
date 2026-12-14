@@ -3,7 +3,10 @@
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer, *s_graph_substitute;
 
+#define MAX_OPEN_MS 1500 // close even without an answer from the phone, so the watchface sees a short absence (= snooze)
+
 static void finish(DictionaryIterator *iter, void *ctx) { window_stack_pop_all(false); }
+static void timeout(void *ctx) { window_stack_pop_all(false); }
 static void fail(DictionaryIterator *iter, AppMessageResult r, void *ctx) { window_stack_pop_all(false); }
 
 /*
@@ -50,6 +53,8 @@ static void init() {
   app_message_register_outbox_sent(finish);
   app_message_register_outbox_failed(fail);
   app_message_open(64, 64);
+
+  app_timer_register(MAX_OPEN_MS, timeout, NULL);
 
   // Send the snooze message immediately (quick launch and manual launch from the menu) and exit
   DictionaryIterator *iter;

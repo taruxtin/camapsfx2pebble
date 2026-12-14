@@ -66,6 +66,14 @@
 #define PERSIST_KEY_AUTO_MODE_STATUS 19
 #define PERSIST_KEY_BACKGROUND_COLOR 20
 #define PERSIST_KEY_GRAPH_BELOW 21
+#define PERSIST_KEY_EXIT_TIME 22
+
+/*
+Snooze without the phone: the snoozer app (quick launch) closes the watchface for 1-2 seconds.
+If the watchface was away for at most this time while an alert was active, the return counts as snooze.
+Pressing Select and Back during an alert works the same way.
+*/
+#define QUICK_RETURN_SNOOZE_SECONDS 8
 
 // ============================================================================
 // Types
@@ -876,6 +884,13 @@ static void init() {
     s_missing_glucose_timer = app_timer_register(get_missing_glucose_timeout(), missing_glucose_timer_callback, NULL);
   }
 
+  // Back after a short absence (snoozer app, Select + Back) during an alert: snooze
+  if (persist_exists(PERSIST_KEY_EXIT_TIME)) {
+    time_t away = time(NULL) - (time_t)persist_read_int(PERSIST_KEY_EXIT_TIME);
+    persist_delete(PERSIST_KEY_EXIT_TIME);
+    if (away >= 0 && away <= QUICK_RETURN_SNOOZE_SECONDS) snooze();
+  }
+
   update_time_and_fitness_ui();
   tick_timer_service_subscribe(MINUTE_UNIT, (TickHandler)update_time_and_fitness_ui);
   battery_state_service_subscribe(battery_callback);
@@ -900,6 +915,7 @@ static void deinit() {
   if (s_no_value_alert_timer) app_timer_cancel(s_no_value_alert_timer);
 
   persist_write_int(PERSIST_KEY_UPDATE_TIME, (int)s_update_time);
+  persist_write_int(PERSIST_KEY_EXIT_TIME, (int)time(NULL));
   persist_write_data(PERSIST_KEY_HISTORY, s_history, sizeof(s_history));
   persist_write_int(PERSIST_KEY_GLUCOSE_RAW, s_glucose);
   persist_write_int(PERSIST_KEY_TREND, (int)s_trend);

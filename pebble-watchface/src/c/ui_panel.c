@@ -1,6 +1,7 @@
 #include "ui_panel.h"
 
 #define STATUS_HEIGHT 17
+#define STATUS_OFFSET 3 // status row content a bit lower, away from the bezel
 #define GRAPH_BELOW_TOP 62 // top of the graph when it is shown below the value
 
 // Same values as GlucoseTrend in diaface.c
@@ -15,13 +16,6 @@ static GColor alert_color(int alert) {
   if (is_low_alert(alert)) return GColorRed;
   if (alert == PANEL_ALERT_HYPER) return GColorOrange;
   return GColorDarkGray; // no connect, no value
-}
-
-// Light color of the whole panel during an alert, black text stays readable
-static GColor alert_tint(int alert) {
-  if (is_low_alert(alert)) return GColorMelon;
-  if (alert == PANEL_ALERT_HYPER) return GColorRajah;
-  return GColorLightGray;
 }
 
 static void draw_text(GContext *ctx, const char *text, const char *font_key, GRect rect, GTextAlignment align, GColor color) {
@@ -60,16 +54,16 @@ static void draw_status_row(GContext *ctx, int w, const PanelState *s, GColor bg
 
   if (s->watch_battery >= 0) {
     GColor c = s->watch_battery <= 10 ? GColorRed : GColorBlack;
-    draw_watch_icon(ctx, GPoint(2, 2), c);
+    draw_watch_icon(ctx, GPoint(2, 2 + STATUS_OFFSET), c);
     snprintf(watch, sizeof(watch), s->watch_charging ? "%d+" : "%d", s->watch_battery);
-    draw_text(ctx, watch, FONT_KEY_GOTHIC_14_BOLD, GRect(13, -1, 34, 16), GTextAlignmentLeft, c);
+    draw_text(ctx, watch, FONT_KEY_GOTHIC_14_BOLD, GRect(13, -1 + STATUS_OFFSET, 34, 16), GTextAlignmentLeft, c);
   }
 
   if (s->phone_battery >= 0) {
     GColor c = s->phone_battery <= 20 ? GColorRed : GColorBlack;
     snprintf(phone, sizeof(phone), "%d", s->phone_battery);
-    draw_text(ctx, phone, FONT_KEY_GOTHIC_14_BOLD, GRect(w - 48, -1, 34, 16), GTextAlignmentRight, c);
-    draw_phone_icon(ctx, GPoint(w - 10, 1), c);
+    draw_text(ctx, phone, FONT_KEY_GOTHIC_14_BOLD, GRect(w - 48, -1 + STATUS_OFFSET, 34, 16), GTextAlignmentRight, c);
+    draw_phone_icon(ctx, GPoint(w - 10, 1 + STATUS_OFFSET), c);
   }
 
   // Age of the value in the middle: tells at a glance whether the number can be trusted
@@ -77,11 +71,11 @@ static void draw_status_row(GContext *ctx, int w, const PanelState *s, GColor bg
     if (s->age_minutes < 1) snprintf(age, sizeof(age), "jetzt");
     else if (s->age_minutes < 60) snprintf(age, sizeof(age), "%d min", s->age_minutes);
     else snprintf(age, sizeof(age), "%d h", s->age_minutes / 60);
-    draw_text(ctx, age, FONT_KEY_GOTHIC_14_BOLD, GRect(w / 2 - 25, -1, 50, 16), GTextAlignmentCenter,
+    draw_text(ctx, age, FONT_KEY_GOTHIC_14_BOLD, GRect(w / 2 - 25, -1 + STATUS_OFFSET, 50, 16), GTextAlignmentCenter,
               s->stale ? GColorRed : GColorDarkGray);
   }
 
-  if (s->night) draw_moon(ctx, GPoint(w / 2 - 34, 8), GColorBlack, bg);
+  if (s->night) draw_moon(ctx, GPoint(w / 2 - 34, 8 + STATUS_OFFSET), GColorBlack, bg);
 }
 
 // Colored banner instead of the status row: alert label left, snooze countdown right
@@ -208,13 +202,12 @@ static void draw_graph(GContext *ctx, GRect r, const PanelState *s, GColor bg) {
 void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s) {
   int w = bounds.size.w, h = bounds.size.h;
 
-  GColor bg = GColorWhite;
-  if (s->alert != PANEL_ALERT_NONE) bg = alert_tint(s->alert);
+  GColor bg = GColorWhite; // alerts are shown by the colored banner only
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   // The graph is drawn first, so the value and the banner stay on top of it
-  int graph_top = s->graph_below ? GRAPH_BELOW_TOP : STATUS_HEIGHT;
+  int graph_top = s->graph_below ? GRAPH_BELOW_TOP : STATUS_HEIGHT + STATUS_OFFSET;
   int graph_height = h - graph_top - 1;
   if (graph_height >= 14) draw_graph(ctx, GRect(0, graph_top, w, graph_height), s, bg);
 

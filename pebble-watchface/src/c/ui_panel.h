@@ -9,7 +9,6 @@ Layout from top to bottom:
   alert banner while an alert is active ("HYPO  18 min") or the auto mode is off
 - glucose value and trend arrow, never overlapped by the graph
 - graph with the target range as a band, behind the value (default) or below it
-While an alert is active, the whole panel is tinted in a light alert color.
 */
 
 typedef struct {

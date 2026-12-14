@@ -213,6 +213,29 @@ class WatchfaceScenarios(unittest.TestCase):
         self.assertMatchesGolden(img, "snooze", mask=snooze_box(img))
 
 
+    def leave_and_return(self, seconds):
+        """Leaves the watchface (Select opens the launcher) and returns with Back."""
+        pebble("emu-button", "--emulator", PLATFORM, "click", "select", timeout=60)
+        time.sleep(seconds)
+        pebble("emu-button", "--emulator", PLATFORM, "click", "back", timeout=60)
+        time.sleep(2.5)
+
+    def test_quick_return_snoozes(self):
+        # Snoozer app or Select + Back during an alert: back within 8 s counts as snooze,
+        # also without the phone
+        self.show(glucose=3.6, trend="FLAT", curve="falling")
+        self.leave_and_return(1)
+        img = screenshot()
+        self.assertGreater(count_color(img, lambda px: px == (255, 255, 255), snooze_box(img)), 20,
+                           "short absence during an alert should snooze")
+
+    def test_long_absence_does_not_snooze(self):
+        self.show(glucose=3.6, trend="FLAT", curve="falling")
+        self.leave_and_return(10)
+        img = screenshot()
+        self.assertEqual(count_color(img, lambda px: px == (255, 255, 255), snooze_box(img)), 0,
+                         "absence longer than 8 s must not snooze")
+
     def test_graph_below(self):
         # Graph position selected in the app: below the glucose value instead of behind it
         mock.send_graph_below(True)
