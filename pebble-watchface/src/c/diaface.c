@@ -62,6 +62,7 @@
 #define PERSIST_KEY_PHONE_BATTERY 17
 #define PERSIST_KEY_GLUCOSE_RAW 18
 #define PERSIST_KEY_AUTO_MODE_STATUS 19
+#define PERSIST_KEY_BACKGROUND_COLOR 20
 
 // ============================================================================
 // Types
@@ -91,7 +92,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer, *s_pace_layer;
-static Layer *s_trend_layer, *s_graph_layer, *s_night_layer;
+static Layer *s_trend_layer, *s_graph_layer, *s_night_layer, *s_bottom_layer;
 
 // buffer to hold the displayed text 
 static char s_glucose_buffer[16], s_battery_watch_buffer[16], s_battery_phone_buffer[16], s_alert_buffer[32], s_auto_mode_buffer[16], s_snooze_buffer[16];
@@ -110,6 +111,7 @@ static bool s_auto_mode = false;
 static bool s_auto_mode_known = false; // false until a status was received or restored, to not show OFF at first start
 static int s_watch_battery = -1;
 static int s_phone_battery = -1;
+static GColor s_background_color; // background of the lower half (time/date), selectable in the Android app
 
 static bool s_has_history = false;
 static time_t s_update_time = 0;
@@ -328,6 +330,9 @@ static void update_auto_mode_ui() {
 
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
+
+  // Repaint the whole lower half, so the old time is erased even if only changed areas are redrawn
+  if (s_bottom_layer) layer_mark_dirty(s_bottom_layer);
 
   layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
 
@@ -686,6 +691,23 @@ static void trend_layer_update_proc(Layer *layer, GContext *ctx) {
   }
 }
 
+/*
+Sets the background color of the lower half and picks a readable text color (black on light, white on dark colors).
+*/
+static void apply_background_color() {
+  window_set_background_color(s_main_window, s_background_color);
+  GColor text_color = gcolor_legible_over(s_background_color);
+  text_layer_set_text_color(s_time_layer, text_color);
+  text_layer_set_text_color(s_pace_layer, text_color);
+  text_layer_set_text_color(s_date_layer, text_color);
+  layer_mark_dirty(s_bottom_layer);
+}
+
+static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_fill_color(ctx, s_background_color);
+  graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
+}
+
 // ============================================================================
 // AppMessage Handling
 // ============================================================================
@@ -728,8 +750,8 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     int32_t timer_time = get_missing_glucose_timeout();
     s_missing_glucose_timer = app_timer_register(timer_time, missing_glucose_timer_callback, NULL);
 
+    check_and_trigger_alert(); // first, so a cleared NO CONNECT alert no longer shows N/A
     update_glucose_ui();
-    check_and_trigger_alert();
   }
 
   // Handle Message: History
@@ -764,6 +786,17 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
     
     if(!s_auto_mode && old_state) {
       vibes_double_pulse(); 
+    }
+  }
+
+  // Handle Message: Background Color (GColor8 ARGB byte)
+  Tuple *bg_color_t = dict_find(iter, MESSAGE_KEY_BACKGROUND_COLOR);
+  if(bg_color_t) {
+    GColor color = (GColor){ .argb = (uint8_t)(bg_color_t->value->int32 | 0xC0) }; // always opaque
+    if (!gcolor_equal(color, s_background_color)) {
+      s_background_color = color;
+      persist_write_int(PERSIST_KEY_BACKGROUND_COLOR, s_background_color.argb);
+      apply_background_color();
     }
   }
 
@@ -822,6 +855,11 @@ static void main_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
   int half_height = bounds.size.h / 2;
+
+  // Fills the lower half with the selected color on every redraw
+  s_bottom_layer = layer_create(GRect(0, half_height, bounds.size.w, bounds.size.h - half_height));
+  layer_set_update_proc(s_bottom_layer, bottom_layer_update_proc);
+  layer_add_child(root, s_bottom_layer);
 
   s_graph_layer = layer_create(GRect(0, 0, bounds.size.w, half_height));
   layer_set_update_proc(s_graph_layer, graph_layer_update_proc);
@@ -907,14 +945,19 @@ static void main_window_load(Window *window) {
 
 static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
-  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_night_layer);
+  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_bottom_layer); layer_destroy(s_night_layer);
 }
 
 static void init() {
+  s_background_color = GColorBlack;
+  if (persist_exists(PERSIST_KEY_BACKGROUND_COLOR)) {
+    s_background_color = (GColor){ .argb = (uint8_t)persist_read_int(PERSIST_KEY_BACKGROUND_COLOR) };
+  }
+
   s_main_window = window_create();
-  window_set_background_color(s_main_window, GColorBlack);
   window_set_window_handlers(s_main_window, (WindowHandlers) { .load = main_window_load, .unload = main_window_unload });
   window_stack_push(s_main_window, false);
+  apply_background_color();
 
   // Restore data 
   if (persist_exists(PERSIST_KEY_UPDATE_TIME)) {

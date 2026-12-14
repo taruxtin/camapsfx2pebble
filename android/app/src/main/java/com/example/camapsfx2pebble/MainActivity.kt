@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.camapsfx2pebble.domain.GlucoseRepository
 import com.example.camapsfx2pebble.domain.GlucoseReading
+import com.example.camapsfx2pebble.domain.WatchfaceColor
 import com.example.camapsfx2pebble.ui.ControlPanel
 import com.example.camapsfx2pebble.ui.theme.CamAPSFX2PebbleTheme
 
@@ -26,6 +27,13 @@ class MainActivity : ComponentActivity() {
     private val historyCache = mutableStateListOf<GlucoseReading>()
     private val numValues = mutableStateOf(0)
     private val lastReading = mutableStateOf(GlucoseReading(0, 0.0, false))
+    private val backgroundColor = mutableStateOf(WatchfaceColor.BLACK)
+
+    private fun setBackgroundColor(color: WatchfaceColor) {
+        WatchfaceColor.save(this, color)
+        backgroundColor.value = color
+        WatchfaceColor.sendToPebble(this, color)
+    }
 
 
 
@@ -63,6 +71,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, receiver, IntentFilter("com.example.camapsfx2pebble.NOTIFICATION_UPDATE"), ContextCompat.RECEIVER_NOT_EXPORTED)
         
         loadHistory()
+        backgroundColor.value = WatchfaceColor.load(this)
 
 
 
@@ -100,6 +109,8 @@ class MainActivity : ComponentActivity() {
                             loadHistory()
                         },
                         onFillWithTestData = { fillWithTestData() },
+                        backgroundColor = backgroundColor.value,
+                        onBackgroundColorChange = { setBackgroundColor(it) },
                         isNotificationListenerEnabled = isNotificationListenerEnabled,
                         isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
                         numValues = numValues.value,
