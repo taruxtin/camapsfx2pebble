@@ -34,6 +34,7 @@
 #define ALERT_HYPER_NIGHT_HYSTERESIS 125 // mol/l * 10 threshold to clear hyper alert at night
 #define NIGHT_START_HOUR 23 // night window for the hyper threshold: from 23:00 ...
 #define NIGHT_END_HOUR 7    // ... until 07:00 (hypo alerts are the same day and night)
+#define ALERT_NIGHT_SNOOZE_DURATION 5400 // seconds, snooze started at night for hyper, no connect and no value alerts
 
 #define ALERT_NO_CONNECT_SNOOZE_DURATION 1800 // seconds
 #define ALERT_NO_CONNECT_VIBE_PATTERN { .durations = (uint32_t []){ 500, 200, 500 }, .num_segments = 3 }
@@ -201,7 +202,24 @@ static void add_pace_sample(int seconds, int meters) {
 // ============================================================================
 // UI Updates
 // ============================================================================
+static bool is_night_at(time_t when) {
+  struct tm *t = localtime(&when);
+  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
+}
+
+static bool is_night() {
+  return is_night_at(time(NULL));
+}
+
+/*
+Snooze duration in seconds. A snooze started at night lasts ALERT_NIGHT_SNOOZE_DURATION for all alerts
+except the hypo alerts (mild, strong, falling urgent), which keep their short snooze for safety.
+*/
 static int get_snooze_duration(AlertType type) {
+  bool night_snooze = s_snooze_time != 0 && is_night_at(s_snooze_time);
+  if (night_snooze && (type == ALERT_HYPER || type == ALERT_NO_CONNECT || type == ALERT_NO_VALUE)) {
+    return ALERT_NIGHT_SNOOZE_DURATION;
+  }
   switch(type) {
     case ALERT_FALLING_URGENT: return ALERT_FALLING_URGENT_SNOOZE_DURATION;
     case ALERT_HYPO_MILD: return ALERT_HYPO_MILD_SNOOZE_DURATION;
@@ -240,12 +258,6 @@ static int32_t get_missing_glucose_timeout() {
     case TREND_DOUBLE_DOWN: return NO_CONNECT_DOUBLE_TREND_ESCALATION_TIME;
     default: return NO_CONNECT_ESCALATION_TIME;
   }
-}
-
-static bool is_night() {
-  time_t now = time(NULL);
-  struct tm *t = localtime(&now);
-  return t->tm_hour >= NIGHT_START_HOUR || t->tm_hour < NIGHT_END_HOUR;
 }
 
 static void update_alert_label_ui() {
@@ -562,13 +574,7 @@ static void battery_callback(BatteryChargeState state) {
 static void snooze() {
   if(s_alert_type == ALERT_NO_ALERT) return; 
   
-  int snooze_limit = ALERT_FALLING_URGENT_SNOOZE_DURATION; // Default, will be overridden
-  if(s_alert_type == ALERT_NO_CONNECT) snooze_limit = ALERT_NO_CONNECT_SNOOZE_DURATION;
-  else if(s_alert_type == ALERT_NO_VALUE) snooze_limit = ALERT_NO_VALUE_SNOOZE_DURATION;
-  else if  (s_alert_type == ALERT_HYPO_STRONG) snooze_limit =  ALERT_HYPO_STRONG_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_HYPO_MILD) snooze_limit = ALERT_HYPO_MILD_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_FALLING_URGENT) snooze_limit = ALERT_FALLING_URGENT_SNOOZE_DURATION;
-  else if (s_alert_type == ALERT_HYPER) snooze_limit = ALERT_HYPER_SNOOZE_DURATION;
+  int snooze_limit = get_snooze_duration(s_alert_type);
 
   int remains = (snooze_limit - (time(NULL) - s_snooze_time)) / 60;
   if(remains > 0) return; // Still in snooze period
