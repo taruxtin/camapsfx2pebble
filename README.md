@@ -15,8 +15,20 @@ The watchface displays data received from the phone:
 * **Status row:** battery of the watch (watch icon, left) and phone (phone icon, right), red at <= 10% (watch) and <= 20% (phone). In the middle the age of the glucose value ("jetzt", "3 min"), red when the value is stale. A crescent moon while the night thresholds are active.
 * **Alert banner:** while an alert is active, the status row is replaced by a colored banner with the alert ("HYPO", "HYPO!!", "FALLING FAST", "HIGH", "NO VALUE", "NO CONNECT") and the remaining snooze time on the right ("zZ 18'"). Red for low alerts, orange for high, gray for missing data, yellow "AUTO OFF" when the auto mode is off.
 * Large display of the current glucose value and trend arrow.
-* **Graph** of the last 120 minutes with the target range as a green band (4.0 - 10.0 mmol/L, at night up to 13.0). Blue line inside the range, red below, orange above, a dot for the current value. Shown behind the glucose value (default) or below it, selectable in the Android app.
+* **Graph** of the last 4 hours (120 values, one every 2 minutes) with the target range as a green band (4.0 - 10.0 mmol/L, at night up to 13.0). Blue line inside the range, red below, orange above, a dot for the current value. Shown behind the glucose value (default) or below it, selectable in the Android app.
 * Time (24h/12h based on the watch settings) and date with weekday ("Mo 14.12.") on a background color selectable in the Android app (black, white, blue).
+
+### Design study: more variety in the lower half
+`DESIGN_VARIANT` in `pebble-watchface/src/c/ui_bottom.h` switches the lower half (time and date) at compile time. `0` is the current design and the default; the other variants are a study and not selectable in the app yet:
+
+| Variant | Name | Lower half |
+| :--- | :--- | :--- |
+| 1 | Wechselzeile | Large time; the line below changes every minute: date, average of the last 4 h, share in the target range, steps today, calendar week. Small dots show the position. |
+| 2 | Tagesfarbe | Minutes in an accent color that follows the time of day (morning yellow, day blue, evening orange, night violet), date, thin day progress line. |
+| 3 | Zeit im Ziel | Time, date and share in range ("91 %") in one row, colored bar of the last 4 h: red below, green in range, orange above. |
+| 4 | Analog | Small analog clock left, digital time, date and steps right. |
+
+Steps come from Pebble Health (`capabilities: health`); without health data the steps are left out (variant 4 shows the 4 h average instead). The sport view and the upper half are the same in all variants. For emulator screenshots, `-DDESIGN_DEMO_STEPS=6240` (or a `#define`) shows a fixed step count, because the emulator has no health data.
 
 ### Alerts
 1.  **Trigger:** Once a threshold is crossed, a specific vibration pattern is triggered.

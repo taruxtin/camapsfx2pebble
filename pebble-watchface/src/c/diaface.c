@@ -1,6 +1,7 @@
 #include <pebble.h>
 #include "ui_sport.h"
 #include "ui_panel.h"
+#include "ui_bottom.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,6 +130,7 @@ static bool s_graph_below = false; // graph below the glucose value instead of b
 // The panel layer draws the whole upper part, so every change of the shown state repaints it.
 static void mark_panel_dirty() {
   if (s_panel_layer) layer_mark_dirty(s_panel_layer);
+  if (s_bottom_layer && ui_bottom_active()) layer_mark_dirty(s_bottom_layer); // statistics from the history
 }
 static time_t s_update_time = 0;
 static time_t s_snooze_time = 0;
@@ -312,8 +314,8 @@ static void set_sport_layout(bool sport) {
   layer_set_frame(s_bottom_layer, GRect(0, top, w, bounds.size.h - top));
   mark_panel_dirty();
 
-  layer_set_hidden(text_layer_get_layer(s_time_layer), sport);
-  layer_set_hidden(text_layer_get_layer(s_date_layer), sport);
+  layer_set_hidden(text_layer_get_layer(s_time_layer), sport || ui_bottom_active());
+  layer_set_hidden(text_layer_get_layer(s_date_layer), sport || ui_bottom_active());
   ui_sport_set_visible(sport);
 }
 
@@ -572,9 +574,36 @@ static void apply_background_color() {
   layer_mark_dirty(s_bottom_layer);
 }
 
+static int steps_today() {
+#if defined(DESIGN_DEMO_STEPS)
+  return DESIGN_DEMO_STEPS; // fixed value for emulator screenshots (the emulator has no health data)
+#elif defined(PBL_HEALTH)
+  time_t start = time_start_of_today(), end = time(NULL);
+  if (!(health_service_metric_accessible(HealthMetricStepCount, start, end) & HealthServiceAccessibilityMaskAvailable)) return -1;
+  return (int)health_service_sum_today(HealthMetricStepCount);
+#else
+  return -1;
+#endif
+}
+
 static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, s_background_color);
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
+  if (!ui_bottom_active() || s_fitness_update_time > 0) return;
+
+  time_t now = time(NULL);
+  BottomState state = {
+    .time = localtime(&now),
+    .clock_24h = clock_is_24h_style(),
+    .history = s_history,
+    .history_size = HISTORY_SIZE,
+    .has_history = s_has_history,
+    .low_threshold = ALERT_HYPO_MILD_THRESHOLD,
+    .high_threshold = get_hyper_threshold(),
+    .steps = steps_today(),
+    .background = s_background_color,
+  };
+  ui_bottom_draw(ctx, layer_get_bounds(layer), &state);
 }
 
 // ============================================================================
@@ -800,6 +829,11 @@ static void main_window_load(Window *window) {
   text_layer_set_font(s_date_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
   text_layer_set_text_alignment(s_date_layer, GTextAlignmentCenter);
   layer_add_child(root, text_layer_get_layer(s_date_layer));
+
+  if (ui_bottom_active()) { // the design study variant draws time and date in the bottom layer
+    layer_set_hidden(text_layer_get_layer(s_time_layer), true);
+    layer_set_hidden(text_layer_get_layer(s_date_layer), true);
+  }
 
   ui_sport_create(root, UI_SPORT_TOP_HEIGHT);
 }
