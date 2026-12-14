@@ -1,4 +1,5 @@
 #include <pebble.h>
+#include "ui_sport.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,7 +92,7 @@ typedef enum {
 
 // layer 
 static Window *s_main_window;
-static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer, *s_pace_layer;
+static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer;
 static Layer *s_trend_layer, *s_graph_layer, *s_night_layer, *s_bottom_layer;
 
 // buffer to hold the displayed text 
@@ -328,6 +329,27 @@ static void update_auto_mode_ui() {
 }
 
 
+/*
+Switches between the normal layout (glucose in the upper half, time and date below) and the sport layout,
+where the upper part shrinks to UI_SPORT_TOP_HEIGHT and the sport view replaces time and date.
+*/
+static void set_sport_layout(bool sport) {
+  GRect bounds = layer_get_bounds(window_get_root_layer(s_main_window));
+  int w = bounds.size.w;
+  int top = sport ? UI_SPORT_TOP_HEIGHT : bounds.size.h / 2;
+
+  layer_set_frame(s_graph_layer, GRect(0, 0, w, top));
+  layer_set_frame(s_trend_layer, GRect(w - 50, 0, 35, top));
+  layer_set_frame(s_bottom_layer, GRect(0, top, w, bounds.size.h - top));
+  layer_set_frame(text_layer_get_layer(s_glucose_layer), GRect(0, sport ? 8 : 15, w - 35, 50));
+  layer_set_frame(text_layer_get_layer(s_alert_layer), GRect(5, top - 18, w, 15));
+  layer_set_frame(text_layer_get_layer(s_snooze_layer), GRect(w - 50, top - 18, 45, 15));
+
+  layer_set_hidden(text_layer_get_layer(s_time_layer), sport);
+  layer_set_hidden(text_layer_get_layer(s_date_layer), sport);
+  ui_sport_set_visible(sport);
+}
+
 static void update_time_and_fitness_ui() {
   static char time_text[10], date_text[16];
 
@@ -336,50 +358,18 @@ static void update_time_and_fitness_ui() {
 
   layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
 
-  if(s_fitness_update_time > 0) { // We are in fitness mode, show fitness data instead of time and date
-    static char pace_text[16]; 
+  if(s_fitness_update_time > 0) { // We are in fitness mode, show the sport view instead of time and date
+    if (s_fitness_seconds) s_fitness_seconds = s_fitness_seconds + 1; // the phone sends updates every 15 s, count locally in between
+    ui_sport_update(s_fitness_seconds, s_fitness_meters, s_fitness_pace);
 
-    if (s_fitness_seconds) { // Show elapsed time
-      
-      s_fitness_seconds = s_fitness_seconds + 1; 
-  
-      int hours = s_fitness_seconds / 3600;
-      int minutes = (s_fitness_seconds % 3600) / 60;
-      int seconds = s_fitness_seconds % 60;
-      snprintf(time_text, sizeof(time_text), "%02d:%02d:%02d", hours, minutes, seconds);
-      text_layer_set_text(s_time_layer, time_text);
-    } else
-        text_layer_set_text(s_time_layer, "");
-    
-    if (s_fitness_meters) { // Show distance 
-      int km = s_fitness_meters / 1000;
-      snprintf(date_text, sizeof(date_text), "%d.%02d km", km, (s_fitness_meters % 1000) / 10);
-      text_layer_set_text(s_date_layer, date_text);
-    }  else
-        text_layer_set_text(s_date_layer, "");
-
-    if(s_fitness_seconds > 0 && s_fitness_meters > 0) { // Show pace
-      if (s_fitness_pace > 0) {
-        int pace_minutes = s_fitness_pace / 60;
-        int pace_seconds = s_fitness_pace % 60;
-        snprintf(pace_text, sizeof(pace_text), "%d:%02d pace", pace_minutes, pace_seconds);
-        text_layer_set_text(s_pace_layer, pace_text);
-      } else
-        text_layer_set_text(s_pace_layer, "--:-- pace");
-    } else
-        text_layer_set_text(s_pace_layer, "");
-    
     if (time(NULL) - s_fitness_update_time > 15) { // If fitness data is older than 15 seconds, deactivate fitness mode
       s_fitness_seconds = 0;
       s_fitness_meters = 0;
       s_fitness_update_time = 0;
       reset_pace();
-      text_layer_set_text(s_pace_layer, "");
-      text_layer_set_text(s_date_layer, "");
-      text_layer_set_text(s_time_layer, "");
       tick_timer_service_unsubscribe();
       tick_timer_service_subscribe(MINUTE_UNIT, (TickHandler)update_time_and_fitness_ui);
-      text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
+      set_sport_layout(false);
       update_time_and_fitness_ui();
     }
       
@@ -698,7 +688,7 @@ static void apply_background_color() {
   window_set_background_color(s_main_window, s_background_color);
   GColor text_color = gcolor_legible_over(s_background_color);
   text_layer_set_text_color(s_time_layer, text_color);
-  text_layer_set_text_color(s_pace_layer, text_color);
+  ui_sport_set_background(s_background_color);
   text_layer_set_text_color(s_date_layer, text_color);
   layer_mark_dirty(s_bottom_layer);
 }
@@ -714,7 +704,7 @@ static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
 
 static void activate_fitness_mode() {
   tick_timer_service_unsubscribe();
-  text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM));
+  set_sport_layout(true);
   tick_timer_service_subscribe(SECOND_UNIT, (TickHandler) update_time_and_fitness_ui);
   update_time_and_fitness_ui();
 }
@@ -928,23 +918,19 @@ static void main_window_load(Window *window) {
   text_layer_set_text_alignment(s_time_layer, GTextAlignmentCenter);
   layer_add_child(root, text_layer_get_layer(s_time_layer));
 
-  s_pace_layer = text_layer_create(GRect(0, bounds.size.h - 55, bounds.size.w, 30));
-  text_layer_set_background_color(s_pace_layer, GColorClear);
-  text_layer_set_text_color(s_pace_layer, GColorWhite);
-  text_layer_set_font(s_pace_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
-  text_layer_set_text_alignment(s_pace_layer, GTextAlignmentCenter);
-  layer_add_child(root, text_layer_get_layer(s_pace_layer));
-
   s_date_layer = text_layer_create(GRect(0, bounds.size.h - 32, bounds.size.w, 30));
   text_layer_set_background_color(s_date_layer, GColorClear);
   text_layer_set_text_color(s_date_layer, GColorWhite);
   text_layer_set_font(s_date_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
   text_layer_set_text_alignment(s_date_layer, GTextAlignmentCenter);
   layer_add_child(root, text_layer_get_layer(s_date_layer));
+
+  ui_sport_create(root, UI_SPORT_TOP_HEIGHT);
 }
 
 static void main_window_unload(Window *window) {
-  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer); text_layer_destroy(s_pace_layer);
+  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer);
+  ui_sport_destroy();
   layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_bottom_layer); layer_destroy(s_night_layer);
 }
 

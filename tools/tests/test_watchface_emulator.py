@@ -128,9 +128,10 @@ class WatchfaceScenarios(unittest.TestCase):
         time.sleep(SETTLE)
         return screenshot()
 
-    def assertMatchesGolden(self, img, name, mask=None, owner=True):
-        """owner=False: compare only, never (re)write the reference image."""
-        top = upper_half(img, mask)
+    def assertMatchesGolden(self, img, name, mask=None, owner=True, full=False):
+        """owner=False: compare only, never (re)write the reference image.
+        full=True: compare the whole screen instead of the upper half."""
+        top = img.copy() if full else upper_half(img, mask)
         path = os.path.join(GOLDEN, f"{PLATFORM}-{name}.png")
         if owner and (UPDATE or not os.path.exists(path)):
             os.makedirs(GOLDEN, exist_ok=True)
@@ -234,6 +235,54 @@ class NightScenarios(WatchfaceScenarios.__base__):
     def test_night_hyper_above_13(self):
         img = self.show(glucose=13.5, trend="SINGLE_UP", curve="rising")
         self.assertMatchesGolden(img, "night-hyper")
+
+
+class SportScenarios(WatchfaceScenarios.__base__):
+    """Sport view: pace as main value, distance and elapsed time below, smaller glucose area."""
+
+    show = WatchfaceScenarios.show
+    assertMatchesGolden = WatchfaceScenarios.assertMatchesGolden
+
+    def setUp(self):
+        WatchfaceScenarios.setUp(self)
+
+    def tearDown(self):
+        mock.send_background(0xC0)  # black, the default
+        time.sleep(17)  # fitness mode ends 15 s after the last workout data, which also resets the pace
+
+    def fit(self, seconds, meters=None):
+        mock.send_fitness(seconds, meters)
+        time.sleep(SETTLE)
+
+    def test_sport_pace(self):
+        # Workout from the start, so the pace is known right away
+        self.fit(5, 0)
+        self.fit(1800, 6000)
+        self.fit(3930, 13100)
+        self.assertMatchesGolden(screenshot(), "sport-pace", full=True)
+
+    def test_sport_restart_unknown_pace(self):
+        # Watchface (re)started during a workout: no start point, pace shown as --:-- for the first 60 s
+        self.fit(5400, 15000)
+        self.assertMatchesGolden(screenshot(), "sport-restart", full=True)
+
+    def test_sport_light_background(self):
+        # Text switches to black on a light background color selected in the app
+        mock.send_background(0xFC)  # yellow
+        time.sleep(SETTLE)
+        self.fit(5, 0)
+        self.fit(1800, 6000)
+        self.fit(3930, 13100)
+        self.assertMatchesGolden(screenshot(), "sport-yellow", full=True)
+
+    def test_sport_ends_after_15s(self):
+        self.fit(5, 0)
+        self.fit(3930, 13100)
+        time.sleep(17)
+        img = screenshot()
+        w, h = img.size
+        # back to the normal layout: upper half matches the in-range-like baseline, clock below
+        self.assertMatchesGolden(img, "sport-ended")
 
 
 class HistoryEncoding(unittest.TestCase):
