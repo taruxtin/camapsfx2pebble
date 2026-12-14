@@ -26,7 +26,8 @@
       "PHONE_BATTERY": 6,
       "SNOOZE": 7,
       "FITNESS_METERS": 8,
-      "FITNESS_SECONDS": 9
+      "FITNESS_SECONDS": 9,
+      "BACKGROUND_COLOR": 10
     },
     "resources": {
       "media": []

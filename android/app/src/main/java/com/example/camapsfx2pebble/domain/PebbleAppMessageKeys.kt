@@ -10,7 +10,8 @@ enum class PebbleAppMessageKeys {
     PHONE_BATTERY,
     SNOOZE,
     FITNESS_METERS,
-    FITNESS_SECONDS
+    FITNESS_SECONDS,
+    BACKGROUND_COLOR
 }
 
 

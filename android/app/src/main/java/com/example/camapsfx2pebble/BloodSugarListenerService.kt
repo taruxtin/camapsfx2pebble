@@ -17,6 +17,7 @@ import android.widget.Toast
 import com.example.camapsfx2pebble.domain.GlucoseReading
 import com.example.camapsfx2pebble.domain.GlucoseRepository
 import com.example.camapsfx2pebble.domain.PebbleAppMessageKeys
+import com.example.camapsfx2pebble.domain.WatchfaceColor
 import com.example.camapsfx2pebble.domain.PebbleAppSnoozerMessageKeys
 import com.example.camapsfx2pebble.domain.calculateTrend
 import com.getpebble.android.kit.PebbleKit
@@ -56,6 +57,9 @@ class BloodSugarListenerService : NotificationListenerService() {
                 val await = dict?.getInteger(PebbleAppMessageKeys.AWAIT_VALUES.ordinal)
                 if (await != null && ::lastGlucoseReading.isInitialized && lastGlucoseReading.timestamp > (System.currentTimeMillis() - 300000)) {
                     sendLastGlucoseReadingToPebble()
+                } else if (await != null) {
+                    // No fresh value to send: send at least the background color
+                    WatchfaceColor.sendToPebble(context, WatchfaceColor.load(context))
                 }
             }
         }
@@ -119,6 +123,8 @@ class BloodSugarListenerService : NotificationListenerService() {
         dict.addInt32(PebbleAppMessageKeys.TREND.ordinal, trend.ordinal)
         dict.addBytes(PebbleAppMessageKeys.HISTORY.ordinal, graphData)
         dict.addInt32(PebbleAppMessageKeys.PHONE_BATTERY.ordinal, batteryLevel)
+        // Sent with every value, so the watchface gets the color again after a reinstall
+        dict.addInt32(PebbleAppMessageKeys.BACKGROUND_COLOR.ordinal, WatchfaceColor.load(this).pebbleArgb)
 
         Log.e("PebbleBridge", "Sending glucose reading to Pebble: $lastGlucoseReading, trend: $trend, battery: $batteryLevel, graphSize: ${graphData.size}")
 
