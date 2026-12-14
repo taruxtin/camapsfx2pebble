@@ -58,12 +58,22 @@ def pebble(*args, timeout=180):
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
+DAY_TIME = "12:00:00"     # thresholds differ at night (23-7), so pin the clock
+NIGHT_TIME = "23:30:00"
+
+
+def set_clock(hms):
+    pebble("emu-set-time", "--emulator", PLATFORM, hms, timeout=60)
+    time.sleep(1)
+
+
 def setUpModule():
     global mock
     if os.environ.get("SKIP_INSTALL") != "1":
         pebble("build")
         pebble("install", "--emulator", PLATFORM)
         time.sleep(3)
+    set_clock(DAY_TIME)
     mock = mock_companion.MockCompanion()
 
 
@@ -200,6 +210,30 @@ class WatchfaceScenarios(unittest.TestCase):
         self.assertGreater(count_color(img, lambda px: px == BLACK, snooze_box(img)), 20,
                            "snooze countdown should be visible")
         self.assertMatchesGolden(img, "snooze", mask=snooze_box(img))
+
+
+class NightScenarios(WatchfaceScenarios.__base__):
+    """Night (23-7): higher hyper threshold (13.0) and a crescent moon."""
+
+    show = WatchfaceScenarios.show
+    assertMatchesGolden = WatchfaceScenarios.assertMatchesGolden
+
+    def setUp(self):
+        set_clock(NIGHT_TIME)
+        WatchfaceScenarios.setUp(self)
+
+    def tearDown(self):
+        mock.send_reading(glucose=6.0, trend="FLAT", curve="sine")
+        time.sleep(SETTLE)
+        set_clock(DAY_TIME)
+
+    def test_night_no_hyper_below_13(self):
+        img = self.show(glucose=12.5, trend="SINGLE_UP", curve="rising")
+        self.assertMatchesGolden(img, "night-12.5")
+
+    def test_night_hyper_above_13(self):
+        img = self.show(glucose=13.5, trend="SINGLE_UP", curve="rising")
+        self.assertMatchesGolden(img, "night-hyper")
 
 
 class HistoryEncoding(unittest.TestCase):
