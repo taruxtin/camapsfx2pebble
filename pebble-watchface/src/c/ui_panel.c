@@ -1,6 +1,7 @@
 #include "ui_panel.h"
 
 #define STATUS_HEIGHT 17
+#define GRAPH_BELOW_TOP 62 // top of the graph when it is shown below the value
 
 // Same values as GlucoseTrend in diaface.c
 enum { T_DOUBLE_UP, T_SINGLE_UP, T_45_UP, T_FLAT, T_45_DOWN, T_SINGLE_DOWN, T_DOUBLE_DOWN };
@@ -16,7 +17,7 @@ static GColor alert_color(int alert) {
   return GColorDarkGray; // no connect, no value
 }
 
-// Light color of the whole panel in variant B, black text stays readable
+// Light color of the whole panel during an alert, black text stays readable
 static GColor alert_tint(int alert) {
   if (is_low_alert(alert)) return GColorMelon;
   if (alert == PANEL_ALERT_HYPER) return GColorRajah;
@@ -208,12 +209,14 @@ void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s) {
   int w = bounds.size.w, h = bounds.size.h;
 
   GColor bg = GColorWhite;
-  if (s->tinted && s->alert != PANEL_ALERT_NONE) bg = alert_tint(s->alert);
+  if (s->alert != PANEL_ALERT_NONE) bg = alert_tint(s->alert);
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
-  int graph_height = h - PANEL_GRAPH_TOP - 1;
-  if (graph_height >= 14) draw_graph(ctx, GRect(0, PANEL_GRAPH_TOP, w, graph_height), s, bg);
+  // The graph is drawn first, so the value and the banner stay on top of it
+  int graph_top = s->graph_below ? GRAPH_BELOW_TOP : STATUS_HEIGHT;
+  int graph_height = h - graph_top - 1;
+  if (graph_height >= 14) draw_graph(ctx, GRect(0, graph_top, w, graph_height), s, bg);
 
   draw_glucose(ctx, w, s);
 

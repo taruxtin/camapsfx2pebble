@@ -2,19 +2,15 @@
 #include <pebble.h>
 
 /*
-Glucose panel for the reworked designs (DESIGN_VARIANT 1-3): draws the whole upper part in one layer.
+Glucose panel: draws the whole upper part in one layer.
 
 Layout from top to bottom:
 - status row (watch battery, night moon, age of the value, phone battery), replaced by a colored
   alert banner while an alert is active ("HYPO  18 min") or the auto mode is off
 - glucose value and trend arrow, never overlapped by the graph
-- graph with the target range as a band, as far as there is room (hidden in the sport layout)
+- graph with the target range as a band, behind the value (default) or below it
+While an alert is active, the whole panel is tinted in a light alert color.
 */
-
-#define DESIGN_VARIANT_CLASSIC 0  // previous design
-#define DESIGN_VARIANT_CLEAR 1    // A: banner for alerts, graph below the value
-#define DESIGN_VARIANT_SIGNAL 2   // B: like A, whole panel tinted in the alert color
-#define DESIGN_VARIANT_GLUCOSE 3  // C: glucose first, large graph, small time at the bottom
 
 typedef struct {
   int glucose;               // mmol/l * 10, 0 = no value
@@ -35,7 +31,7 @@ typedef struct {
   bool night;
   int low_threshold;         // target range for the graph band, mmol/l * 10
   int high_threshold;
-  bool tinted;               // variant B: panel background in a light alert color
+  bool graph_below;          // graph below the value instead of behind it
 } PanelState;
 
 // Same values as AlertType in diaface.c
@@ -47,7 +43,5 @@ typedef struct {
 #define PANEL_ALERT_NO_VALUE 5
 #define PANEL_ALERT_NONE 6
 
-// Top of the graph inside the panel; below it the graph uses the remaining height
-#define PANEL_GRAPH_TOP 62
 
 void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s);

@@ -1,7 +1,6 @@
 #include <pebble.h>
 #include "ui_sport.h"
 #include "ui_panel.h"
-#include "design.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,7 +55,7 @@
 #define HISTORY_SIZE 120
 
 #define PERSIST_KEY_HISTORY 10
-#define PERSIST_KEY_GLUCOSE 11
+#define PERSIST_KEY_GLUCOSE 11 // no longer written
 #define PERSIST_KEY_TREND 12
 #define PERSIST_KEY_ALERT_TYPE 13
 #define PERSIST_KEY_SNOOZE_TIME 14
@@ -66,6 +65,7 @@
 #define PERSIST_KEY_GLUCOSE_RAW 18
 #define PERSIST_KEY_AUTO_MODE_STATUS 19
 #define PERSIST_KEY_BACKGROUND_COLOR 20
+#define PERSIST_KEY_GRAPH_BELOW 21
 
 // ============================================================================
 // Types
@@ -94,11 +94,8 @@ typedef enum {
 
 // layer 
 static Window *s_main_window;
-static TextLayer *s_time_layer, *s_date_layer, *s_glucose_layer, *s_battery_watch_layer, *s_battery_phone_layer, *s_alert_layer, *s_auto_mode_layer, *s_snooze_layer;
-static Layer *s_trend_layer, *s_graph_layer, *s_night_layer, *s_bottom_layer;
-
-// buffer to hold the displayed text 
-static char s_glucose_buffer[16], s_battery_watch_buffer[16], s_battery_phone_buffer[16], s_alert_buffer[32], s_auto_mode_buffer[16], s_snooze_buffer[16];
+static TextLayer *s_time_layer, *s_date_layer;
+static Layer *s_panel_layer, *s_bottom_layer; // panel: glucose, trend, graph, alerts, status (see ui_panel.c)
 
 // timers
 static AppTimer *s_missing_glucose_timer = NULL;
@@ -119,21 +116,11 @@ static GColor s_background_color; // background of the lower half (time/date), s
 static bool s_has_history = false;
 static bool s_watch_charging = false;
 
-// In the reworked designs the graph layer draws the whole upper panel (see ui_panel.c),
-// so every change of the shown state repaints it.
-static void mark_panel_dirty() {
-#if DESIGN_VARIANT != 0
-  if (s_graph_layer) layer_mark_dirty(s_graph_layer);
-#endif
-}
+static bool s_graph_below = false; // graph below the glucose value instead of behind it, selectable in the Android app
 
-// Height of the upper part outside of the sport layout
-static int panel_height(GRect bounds) {
-#if DESIGN_VARIANT == DESIGN_VARIANT_GLUCOSE
-  return bounds.size.h - 50;
-#else
-  return bounds.size.h / 2;
-#endif
+// The panel layer draws the whole upper part, so every change of the shown state repaints it.
+static void mark_panel_dirty() {
+  if (s_panel_layer) layer_mark_dirty(s_panel_layer);
 }
 static time_t s_update_time = 0;
 static time_t s_snooze_time = 0;
@@ -285,72 +272,22 @@ static int32_t get_missing_glucose_timeout() {
 
 static void update_alert_label_ui() {
   mark_panel_dirty();
-  if (s_alert_type == ALERT_NO_ALERT) {
-    text_layer_set_text(s_alert_layer, "");
-    return;
-  }
-
-  char *label = "ALERT";
-  switch (s_alert_type) {
-    case ALERT_HYPO_STRONG: label = "HYPO!!"; break;
-    case ALERT_HYPER: label = "HIGH"; break;
-    case ALERT_HYPO_MILD: label = "HYPO"; break;
-    case ALERT_FALLING_URGENT: label = "!!!"; break;
-    case ALERT_NO_CONNECT: label = "NO CONNECT"; break;
-    case ALERT_NO_VALUE: label = "NO VALUE"; break;
-    default: break;
-  }
-  text_layer_set_text(s_alert_layer, label);
 }
 
 static void update_snooze_timer_ui() {
   mark_panel_dirty();
-  if (s_alert_type == ALERT_NO_ALERT || s_snooze_time == 0) {
-    text_layer_set_text(s_snooze_layer, "");
-    return;
-  }
-
-  int remains = (get_snooze_duration(s_alert_type) - (time(NULL) - s_snooze_time)) / 60;
-  if (remains > 0) {
-    snprintf(s_snooze_buffer, sizeof(s_snooze_buffer), "%d min", remains);
-    text_layer_set_text(s_snooze_layer, s_snooze_buffer);
-  } else {
-    text_layer_set_text(s_snooze_layer, "");
-  }
 }
 
 static void update_glucose_ui() {
   mark_panel_dirty();
-  if (s_alert_type == ALERT_NO_CONNECT) {
-    text_layer_set_text(s_glucose_layer, "N/A");
-  } else if (s_glucose > 0) {
-    snprintf(s_glucose_buffer, sizeof(s_glucose_buffer), "%d.%d", (int)(s_glucose / 10), abs((int)(s_glucose % 10)));
-    text_layer_set_text(s_glucose_layer, s_glucose_buffer);
-  } else {
-    text_layer_set_text(s_glucose_layer, "---");
-  }
-
-  // Set color based on freshness
-  int32_t timer_time = get_missing_glucose_timeout();
-  if (s_update_time > 0 && (time(NULL) - s_update_time) > timer_time / 1000) {
-    text_layer_set_text_color(s_glucose_layer, GColorRed);
-  } else {
-    text_layer_set_text_color(s_glucose_layer, GColorBlack);
-  }
 }
 
 static void update_battery_ui() {
   mark_panel_dirty();
-  if (s_phone_battery >= 0) {
-    text_layer_set_text_color(s_battery_phone_layer, (s_phone_battery <= 20) ? GColorRed : GColorBlack);
-    snprintf(s_battery_phone_buffer, sizeof(s_battery_phone_buffer), "%d%%", s_phone_battery);
-    text_layer_set_text(s_battery_phone_layer, s_battery_phone_buffer);
-  }
 }
 
 static void update_auto_mode_ui() {
   mark_panel_dirty();
-  text_layer_set_text(s_auto_mode_layer, (!s_auto_mode_known || s_auto_mode) ? "" : "OFF");
 }
 
 
@@ -361,15 +298,11 @@ where the upper part shrinks to UI_SPORT_TOP_HEIGHT and the sport view replaces 
 static void set_sport_layout(bool sport) {
   GRect bounds = layer_get_bounds(window_get_root_layer(s_main_window));
   int w = bounds.size.w;
-  int top = sport ? UI_SPORT_TOP_HEIGHT : panel_height(bounds);
+  int top = sport ? UI_SPORT_TOP_HEIGHT : bounds.size.h / 2;
 
-  layer_set_frame(s_graph_layer, GRect(0, 0, w, top));
-  layer_set_frame(s_trend_layer, GRect(w - 50, 0, 35, top));
-  mark_panel_dirty();
+  layer_set_frame(s_panel_layer, GRect(0, 0, w, top));
   layer_set_frame(s_bottom_layer, GRect(0, top, w, bounds.size.h - top));
-  layer_set_frame(text_layer_get_layer(s_glucose_layer), GRect(0, sport ? 8 : 15, w - 35, 50));
-  layer_set_frame(text_layer_get_layer(s_alert_layer), GRect(5, top - 18, w, 15));
-  layer_set_frame(text_layer_get_layer(s_snooze_layer), GRect(w - 50, top - 18, 45, 15));
+  mark_panel_dirty();
 
   layer_set_hidden(text_layer_get_layer(s_time_layer), sport);
   layer_set_hidden(text_layer_get_layer(s_date_layer), sport);
@@ -382,8 +315,7 @@ static void update_time_and_fitness_ui() {
   // Repaint the whole lower half, so the old time is erased even if only changed areas are redrawn
   if (s_bottom_layer) layer_mark_dirty(s_bottom_layer);
 
-  layer_mark_dirty(s_night_layer); // night mode indicator may change with the time
-  mark_panel_dirty(); // age of the value and night mode
+  mark_panel_dirty(); // age of the value and night mode indicator change with the time
 
   if(s_fitness_update_time > 0) { // We are in fitness mode, show the sport view instead of time and date
     if (s_fitness_seconds) s_fitness_seconds = s_fitness_seconds + 1; // the phone sends updates every 15 s, count locally in between
@@ -407,16 +339,8 @@ static void update_time_and_fitness_ui() {
     strftime(time_text, sizeof(time_text), clock_is_24h_style() ? "%H:%M" : "%I:%M", tick_time);
     text_layer_set_text(s_time_layer, time_text);
 
-#if DESIGN_VARIANT == 0
-    strftime(date_text, sizeof(date_text), "%d.%m.%Y", tick_time);
-#else
     static const char *weekdays[] = { "So", "Mo", "Di", "Mi", "Do", "Fr", "Sa" };
-#if DESIGN_VARIANT == DESIGN_VARIANT_GLUCOSE
-    snprintf(date_text, sizeof(date_text), "%s\n%02d.%02d.", weekdays[tick_time->tm_wday], tick_time->tm_mday, tick_time->tm_mon + 1);
-#else
     snprintf(date_text, sizeof(date_text), "%s %02d.%02d.", weekdays[tick_time->tm_wday], tick_time->tm_mday, tick_time->tm_mon + 1);
-#endif
-#endif
     text_layer_set_text(s_date_layer, date_text);
   }
 }
@@ -564,8 +488,7 @@ static void no_connect_timer_escalate_callback(void *data) {
 
   s_alert_type = ALERT_NO_CONNECT;
 
-  layer_mark_dirty(s_trend_layer);
-  layer_mark_dirty(s_graph_layer);
+  mark_panel_dirty();
   update_glucose_ui();
   alert_handler(NULL);
 }
@@ -589,19 +512,10 @@ static void battery_callback(BatteryChargeState state) {
   s_watch_charging = state.is_charging;
   mark_panel_dirty();
 
-  if(s_watch_battery <= 10) {
-    if(time(NULL) - s_last_watch_battery_alert_time > 5 * 3600) {  // Alert at most once every 5 hours
-      s_last_watch_battery_alert_time = time(NULL);
-      vibes_double_pulse();
-    }
-    text_layer_set_text_color(s_battery_watch_layer, GColorRed);
-  } else text_layer_set_text_color(s_battery_watch_layer, GColorBlack);
-  if(state.is_charging) {
-    snprintf(s_battery_watch_buffer, sizeof(s_battery_watch_buffer), "%d%%+", s_watch_battery);
-  } else {  
-    snprintf(s_battery_watch_buffer, sizeof(s_battery_watch_buffer), "%d%%", s_watch_battery);
+  if(s_watch_battery <= 10 && time(NULL) - s_last_watch_battery_alert_time > 5 * 3600) {  // Alert at most once every 5 hours
+    s_last_watch_battery_alert_time = time(NULL);
+    vibes_double_pulse();
   }
-  text_layer_set_text(s_battery_watch_layer, s_battery_watch_buffer);
 }
 
 static void snooze() {
@@ -637,88 +551,6 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
 // ============================================================================
 // Drawing 
 // ============================================================================
-static void graph_layer_update_proc(Layer *layer, GContext *ctx) {
-  GRect bounds = layer_get_bounds(layer);
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-
-  //Draw Graph
-  if (s_has_history) {
-
-    uint8_t upper = 155; 
-    for (int i = 0; i < HISTORY_SIZE; i++) if (s_history[i] > upper) upper = s_history[i];
-
-    graphics_context_set_stroke_width(ctx, 1);
-    graphics_context_set_stroke_color(ctx, GColorLightGray);
-    graphics_draw_line(ctx, GPoint(0 , bounds.size.h - (40* bounds.size.h / upper)), GPoint(bounds.size.w , bounds.size.h - (40 * bounds.size.h / upper)));
-    graphics_draw_line(ctx, GPoint(0 , bounds.size.h - (100 * bounds.size.h / upper)), GPoint(bounds.size.w , bounds.size.h - (100 *  bounds.size.h / upper)));
-
-    graphics_context_set_stroke_width(ctx, 2);
-    for (int i = 0; i < 119; i++) {
-      if (s_history[i] == 0 || s_history[i+1] == 0) continue;
-      graphics_context_set_stroke_color(ctx, (s_history[i+1] >= 40 && s_history[i+1] <= 100) ? GColorBlue : GColorOrange);
-      graphics_draw_line(ctx, 
-        GPoint(i * bounds.size.w / 119, bounds.size.h - (s_history[i] * bounds.size.h / upper)), 
-        GPoint((i + 1) * bounds.size.w / 119, bounds.size.h - (s_history[i+1] * bounds.size.h / upper))
-      );
-    }
-  }
-}
-
-// Small crescent moon, shown while the night hyper threshold is active
-static void night_layer_update_proc(Layer *layer, GContext *ctx) {
-  if (!is_night()) return;
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_circle(ctx, GPoint(6, 7), 6);
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_circle(ctx, GPoint(9, 5), 5);
-}
-
-static void draw_arrow_head(GContext *ctx, GPoint end, int dx, int dy) {
-  graphics_draw_line(ctx, end, GPoint(end.x - dx - dy, end.y - dy + dx));
-  graphics_draw_line(ctx, end, GPoint(end.x - dx + dy, end.y - dy - dx));
-}
-
-static void trend_layer_update_proc(Layer *layer, GContext *ctx) {
-  GRect bounds = layer_get_bounds(layer);
-  graphics_context_set_stroke_width(ctx, 5);
-  int xc = bounds.size.w / 2, yc = bounds.size.h / 2, r = 15; 
-
-  switch(s_trend) {
-    case TREND_DOUBLE_UP:
-      graphics_context_set_stroke_color(ctx, GColorRed);
-      graphics_draw_line(ctx, GPoint(xc-4, yc+r), GPoint(xc-4, yc-r)); draw_arrow_head(ctx, GPoint(xc-4, yc-r), 0, -5);
-      graphics_draw_line(ctx, GPoint(xc+4, yc+r), GPoint(xc+4, yc-r)); draw_arrow_head(ctx, GPoint(xc+4, yc-r), 0, -5);
-      break;
-    case TREND_SINGLE_UP:
-      graphics_context_set_stroke_color(ctx, GColorBlack);
-      graphics_draw_line(ctx, GPoint(xc, yc+r), GPoint(xc, yc-r)); draw_arrow_head(ctx, GPoint(xc, yc-r), 0, -5);
-      break;
-    case TREND_FORTY_FIVE_UP:
-      graphics_context_set_stroke_color(ctx, GColorBlack);
-      graphics_draw_line(ctx, GPoint(xc-r/1.4, yc+r/1.4), GPoint(xc+r/1.4, yc-r/1.4)); draw_arrow_head(ctx, GPoint(xc+r/1.4, yc-r/1.4), 4, -4);
-      break;
-    case TREND_FLAT:
-      graphics_context_set_stroke_color(ctx, GColorBlack);
-      graphics_draw_line(ctx, GPoint(xc-r, yc), GPoint(xc+r, yc)); draw_arrow_head(ctx, GPoint(xc+r, yc), 6, 0);
-      break;
-    case TREND_FORTY_FIVE_DOWN:
-      graphics_context_set_stroke_color(ctx, GColorBlack);
-      graphics_draw_line(ctx, GPoint(xc-r/1.4, yc-r/1.4), GPoint(xc+r/1.4, yc+r/1.4)); draw_arrow_head(ctx, GPoint(xc+r/1.4, yc+r/1.4), 4, 4);
-      break;
-    case TREND_SINGLE_DOWN:
-      graphics_context_set_stroke_color(ctx, GColorBlack);
-      graphics_draw_line(ctx, GPoint(xc, yc-r), GPoint(xc, yc+r)); draw_arrow_head(ctx, GPoint(xc, yc+r), 0, 5);
-      break;
-    case TREND_DOUBLE_DOWN:
-      graphics_context_set_stroke_color(ctx, GColorRed);
-      graphics_draw_line(ctx, GPoint(xc-4, yc-r), GPoint(xc-4, yc+r)); draw_arrow_head(ctx, GPoint(xc-4, yc+r), 0, 5);
-      graphics_draw_line(ctx, GPoint(xc+4, yc-r), GPoint(xc+4, yc+r)); draw_arrow_head(ctx, GPoint(xc+4, yc+r), 0, 5);
-      break;
-    default: break;
-  }
-}
-
 /*
 Sets the background color of the lower half and picks a readable text color (black on light, white on dark colors).
 */
@@ -755,8 +587,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(trend_t) {
     GlucoseTrend old = s_trend;
     s_trend = (GlucoseTrend)trend_t->value->int32;
-    layer_mark_dirty(s_trend_layer);
-
+  
     if(s_trend == TREND_DOUBLE_DOWN && old != TREND_DOUBLE_DOWN) vibes_double_pulse();
   }
 
@@ -787,7 +618,7 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   if(history_t) {
     memcpy(s_history, history_t->value->data, HISTORY_SIZE);
     s_has_history = true;
-    layer_mark_dirty(s_graph_layer);
+    mark_panel_dirty();
   }
 
   // Handle Message: Phone Battery
@@ -825,6 +656,17 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
       s_background_color = color;
       persist_write_int(PERSIST_KEY_BACKGROUND_COLOR, s_background_color.argb);
       apply_background_color();
+    }
+  }
+
+  // Handle Message: Graph position (0 = behind the glucose value, 1 = below it)
+  Tuple *graph_below_t = dict_find(iter, MESSAGE_KEY_GRAPH_BELOW);
+  if(graph_below_t) {
+    bool below = graph_below_t->value->int32 == 1;
+    if (below != s_graph_below) {
+      s_graph_below = below;
+      persist_write_bool(PERSIST_KEY_GRAPH_BELOW, s_graph_below);
+      mark_panel_dirty();
     }
   }
 
@@ -876,7 +718,6 @@ static void inbox_received_callback(DictionaryIterator *iter, void *context) {
   }
 }
 
-#if DESIGN_VARIANT != 0
 static const char *alert_label(AlertType type) {
   switch (type) {
     case ALERT_HYPO_STRONG: return "HYPO!!";
@@ -915,36 +756,10 @@ static void panel_update_proc(Layer *layer, GContext *ctx) {
     .night = is_night(),
     .low_threshold = ALERT_HYPO_MILD_THRESHOLD,
     .high_threshold = get_hyper_threshold(),
-    .tinted = DESIGN_VARIANT == DESIGN_VARIANT_SIGNAL,
+    .graph_below = s_graph_below,
   };
   ui_panel_draw(ctx, layer_get_bounds(layer), &state);
 }
-
-/*
-Reworked designs: the graph layer draws the whole upper panel, the separate layers of the previous design are hidden.
-*/
-static void setup_design(Layer *root) {
-  GRect bounds = layer_get_bounds(root);
-  layer_set_update_proc(s_graph_layer, panel_update_proc);
-  layer_set_hidden(s_trend_layer, true);
-  layer_set_hidden(s_night_layer, true);
-  TextLayer *hidden[] = { s_glucose_layer, s_battery_watch_layer, s_battery_phone_layer, s_alert_layer, s_auto_mode_layer, s_snooze_layer };
-  for (unsigned i = 0; i < ARRAY_SIZE(hidden); i++) layer_set_hidden(text_layer_get_layer(hidden[i]), true);
-
-#if DESIGN_VARIANT == DESIGN_VARIANT_GLUCOSE
-  // Time and date small at the bottom, so the glucose panel gets most of the screen
-  int top = panel_height(bounds);
-  text_layer_set_font(s_time_layer, fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS));
-  text_layer_set_text_alignment(s_time_layer, GTextAlignmentLeft);
-  layer_set_frame(text_layer_get_layer(s_time_layer), GRect(4, top + 6, 96, 40));
-  text_layer_set_font(s_date_layer, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
-  text_layer_set_text_alignment(s_date_layer, GTextAlignmentRight);
-  layer_set_frame(text_layer_get_layer(s_date_layer), GRect(bounds.size.w - 46, top + 3, 42, 44));
-#else
-  (void)bounds;
-#endif
-}
-#endif
 
 // ============================================================================
 // Lifecycle
@@ -952,72 +767,16 @@ static void setup_design(Layer *root) {
 static void main_window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
-  int half_height = panel_height(bounds);
+  int half_height = bounds.size.h / 2;
 
   // Fills the lower half with the selected color on every redraw
   s_bottom_layer = layer_create(GRect(0, half_height, bounds.size.w, bounds.size.h - half_height));
   layer_set_update_proc(s_bottom_layer, bottom_layer_update_proc);
   layer_add_child(root, s_bottom_layer);
 
-  s_graph_layer = layer_create(GRect(0, 0, bounds.size.w, half_height));
-  layer_set_update_proc(s_graph_layer, graph_layer_update_proc);
-  layer_add_child(root, s_graph_layer);
-
-  s_glucose_layer = text_layer_create(GRect(0, 15, bounds.size.w - 35, 50));
-  text_layer_set_background_color(s_glucose_layer, GColorClear);
-  text_layer_set_font(s_glucose_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
-  text_layer_set_text_alignment(s_glucose_layer, GTextAlignmentCenter);
-  text_layer_set_text_color(s_glucose_layer, GColorBlack);
-  text_layer_set_text(s_glucose_layer, "...");
-  layer_add_child(root, text_layer_get_layer(s_glucose_layer));
-
-  s_trend_layer = layer_create(GRect(bounds.size.w - 50, 0, 35, half_height));
-  layer_set_update_proc(s_trend_layer, trend_layer_update_proc);
-  layer_add_child(root, s_trend_layer);
-
-  s_night_layer = layer_create(GRect(46, 3, 14, 14));
-  layer_set_update_proc(s_night_layer, night_layer_update_proc);
-  layer_add_child(root, s_night_layer);
-
-  s_battery_phone_layer = text_layer_create(GRect(bounds.size.w - 42, 2, 40, 15));
-  text_layer_set_background_color(s_battery_phone_layer, GColorClear);
-  text_layer_set_font(s_battery_phone_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
-  text_layer_set_text_alignment(s_battery_phone_layer, GTextAlignmentRight);
-  text_layer_set_text_color(s_battery_phone_layer, GColorBlack);
-  text_layer_set_text(s_battery_phone_layer, "");
-  layer_add_child(root, text_layer_get_layer(s_battery_phone_layer));
-
-  s_battery_watch_layer = text_layer_create(GRect(5, 2, 40, 15));
-  text_layer_set_background_color(s_battery_watch_layer, GColorClear);
-  text_layer_set_font(s_battery_watch_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
-  text_layer_set_text_alignment(s_battery_watch_layer, GTextAlignmentLeft);
-  text_layer_set_text_color(s_battery_watch_layer, GColorBlack);
-  text_layer_set_text(s_battery_watch_layer, "");
-  layer_add_child(root, text_layer_get_layer(s_battery_watch_layer));
-
-  s_auto_mode_layer =  text_layer_create(GRect(bounds.size.w/2 - 30, 2, 60, 15));
-  text_layer_set_background_color(s_auto_mode_layer, GColorClear);
-  text_layer_set_font(s_auto_mode_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
-  text_layer_set_text_alignment(s_auto_mode_layer, GTextAlignmentCenter);
-  text_layer_set_text_color(s_auto_mode_layer, GColorRed);
-  text_layer_set_text(s_auto_mode_layer, "");
-  layer_add_child(root, text_layer_get_layer(s_auto_mode_layer));
-
-  s_snooze_layer = text_layer_create(GRect(bounds.size.w - 50, half_height - 18, 45, 15));
-  text_layer_set_background_color(s_snooze_layer, GColorClear);
-  text_layer_set_font(s_snooze_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
-  text_layer_set_text_alignment(s_snooze_layer, GTextAlignmentRight);
-  text_layer_set_text_color(s_snooze_layer, GColorBlack);
-  text_layer_set_text(s_snooze_layer, "");
-  layer_add_child(root, text_layer_get_layer(s_snooze_layer));
-
-  s_alert_layer = text_layer_create(GRect(5, half_height - 18, bounds.size.w, 15));
-  text_layer_set_background_color(s_alert_layer, GColorClear);
-  text_layer_set_font(s_alert_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
-  text_layer_set_text_alignment(s_alert_layer, GTextAlignmentLeft);
-  text_layer_set_text_color(s_alert_layer, GColorBlack);
-  text_layer_set_text(s_alert_layer, "");
-  layer_add_child(root, text_layer_get_layer(s_alert_layer));
+  s_panel_layer = layer_create(GRect(0, 0, bounds.size.w, half_height));
+  layer_set_update_proc(s_panel_layer, panel_update_proc);
+  layer_add_child(root, s_panel_layer);
 
   s_time_layer = text_layer_create(GRect(0, half_height + 5, bounds.size.w, 50));
   text_layer_set_background_color(s_time_layer, GColorClear);
@@ -1034,15 +793,12 @@ static void main_window_load(Window *window) {
   layer_add_child(root, text_layer_get_layer(s_date_layer));
 
   ui_sport_create(root, UI_SPORT_TOP_HEIGHT);
-#if DESIGN_VARIANT != 0
-  setup_design(root);
-#endif
 }
 
 static void main_window_unload(Window *window) {
-  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer); text_layer_destroy(s_glucose_layer); text_layer_destroy(s_battery_watch_layer); text_layer_destroy(s_battery_phone_layer); text_layer_destroy(s_alert_layer); text_layer_destroy(s_auto_mode_layer); text_layer_destroy(s_snooze_layer);
+  text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer);
   ui_sport_destroy();
-  layer_destroy(s_trend_layer); layer_destroy(s_graph_layer); layer_destroy(s_bottom_layer); layer_destroy(s_night_layer);
+  layer_destroy(s_panel_layer); layer_destroy(s_bottom_layer);
 }
 
 static void init() {
@@ -1050,6 +806,8 @@ static void init() {
   if (persist_exists(PERSIST_KEY_BACKGROUND_COLOR)) {
     s_background_color = (GColor){ .argb = (uint8_t)persist_read_int(PERSIST_KEY_BACKGROUND_COLOR) };
   }
+
+  if (persist_exists(PERSIST_KEY_GRAPH_BELOW)) s_graph_below = persist_read_bool(PERSIST_KEY_GRAPH_BELOW);
 
   s_main_window = window_create();
   window_set_window_handlers(s_main_window, (WindowHandlers) { .load = main_window_load, .unload = main_window_unload });
@@ -1098,8 +856,7 @@ static void init() {
   update_auto_mode_ui();
   update_snooze_timer_ui();
   update_alert_label_ui();
-  layer_mark_dirty(s_graph_layer);
-  layer_mark_dirty(s_trend_layer);
+  mark_panel_dirty();
 
   //check freshness of glucose value and trigger no connect alert if necessary
   if (s_update_time > 0) {
@@ -1144,7 +901,6 @@ static void deinit() {
 
   persist_write_int(PERSIST_KEY_UPDATE_TIME, (int)s_update_time);
   persist_write_data(PERSIST_KEY_HISTORY, s_history, sizeof(s_history));
-  persist_write_string(PERSIST_KEY_GLUCOSE, s_glucose_buffer);
   persist_write_int(PERSIST_KEY_GLUCOSE_RAW, s_glucose);
   persist_write_int(PERSIST_KEY_TREND, (int)s_trend);
   persist_write_int(PERSIST_KEY_ALERT_TYPE, (int)s_alert_type);

@@ -101,9 +101,9 @@ def upper_half(img, mask=None):
 
 
 def snooze_box(img):
-    """Area of the snooze countdown text layer (see main_window_load)."""
+    """Area of the snooze countdown in the alert banner (see ui_panel.c)."""
     w, h = img.size
-    return (w - 50, h // 2 - 18, w - 5, h // 2 - 3)
+    return (w - 50, 0, w - 4, 17)
 
 
 def pixels(img):
@@ -206,11 +206,22 @@ class WatchfaceScenarios(unittest.TestCase):
         mock.send_reading(glucose=3.6, trend="FLAT", curve="falling")
         time.sleep(SETTLE)
         img = self.show(glucose=3.6, trend="FLAT", curve="falling", snooze=True)
-        # Countdown shows "20 min" or "19 min" depending on timing: check it is
-        # there, compare the rest with the reference.
-        self.assertGreater(count_color(img, lambda px: px == BLACK, snooze_box(img)), 20,
+        # Countdown shows "zZ 20'" or "zZ 19'" depending on timing: check it is
+        # there (white text on the red banner), compare the rest with the reference.
+        self.assertGreater(count_color(img, lambda px: px == (255, 255, 255), snooze_box(img)), 20,
                            "snooze countdown should be visible")
         self.assertMatchesGolden(img, "snooze", mask=snooze_box(img))
+
+
+    def test_graph_below(self):
+        # Graph position selected in the app: below the glucose value instead of behind it
+        mock.send_graph_below(True)
+        try:
+            img = self.show(glucose=7.4, trend="FORTY_FIVE_UP", curve="sine")
+            self.assertMatchesGolden(img, "graph-below")
+        finally:
+            mock.send_graph_below(False)
+            time.sleep(SETTLE)
 
 
 class NightScenarios(WatchfaceScenarios.__base__):

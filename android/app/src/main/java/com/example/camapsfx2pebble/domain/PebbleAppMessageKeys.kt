@@ -11,7 +11,8 @@ enum class PebbleAppMessageKeys {
     SNOOZE,
     FITNESS_METERS,
     FITNESS_SECONDS,
-    BACKGROUND_COLOR
+    BACKGROUND_COLOR,
+    GRAPH_BELOW
 }
 
 
