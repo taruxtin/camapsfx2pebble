@@ -151,9 +151,6 @@ static bool s_pace_anchored = false; // true if the workout start (0 s, 0 m) is 
 
 static AlertType s_alert_type = ALERT_NO_ALERT;
 
-static int s_tap_count = 0;
-static uint64_t s_last_tap_time = 0;
-
 // ============================================================================
 // Fitness pace
 // ============================================================================
@@ -541,22 +538,6 @@ static void snooze() {
   update_snooze_timer_ui();
 }
 
-static void tap_handler(AccelAxisType axis, int32_t direction) {
-  time_t s; uint16_t ms;
-  time_ms(&s, &ms);
-  uint64_t now = ((uint64_t)s * 1000) + ms;
-
-  if (now - s_last_tap_time < 1500) s_tap_count++;
-  else s_tap_count = 1;
-
-  s_last_tap_time = now;
-  
-  if (s_tap_count >= 3) { 
-    s_tap_count = 0;
-    snooze();
-  }
-}
-
 // ============================================================================
 // Drawing 
 // ============================================================================
@@ -896,7 +877,6 @@ static void init() {
   tick_timer_service_subscribe(MINUTE_UNIT, (TickHandler)update_time_and_fitness_ui);
   battery_state_service_subscribe(battery_callback);
   battery_callback(battery_state_service_peek());
-  accel_tap_service_subscribe(tap_handler);
 
   app_message_register_inbox_received(inbox_received_callback);
   app_message_open(256, 256);
@@ -927,7 +907,6 @@ static void deinit() {
   if (s_auto_mode_known) persist_write_int(PERSIST_KEY_AUTO_MODE_STATUS, s_auto_mode ? 1 : 0);
 
 
-  accel_tap_service_unsubscribe();
   battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();
 
