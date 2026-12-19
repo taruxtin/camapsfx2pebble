@@ -96,7 +96,7 @@ bool ui_panel_has_alert(const PanelState *s) {
   return s->alert != PANEL_ALERT_NONE || s->auto_off;
 }
 
-// Alert box in the lower part: alert label (centered, or left with the snooze countdown on the right)
+// Alert box (middle of the screen): alert label (centered, or left with the snooze countdown on the right)
 void ui_panel_draw_alert(GContext *ctx, GRect rect, const PanelState *s, GColor bg) {
   static char label[40], snooze[16];
   GColor color;
@@ -230,7 +230,7 @@ static void draw_graph(GContext *ctx, GRect r, const PanelState *s, GColor bg) {
 void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s) {
   int w = bounds.size.w, h = bounds.size.h;
 
-  GColor bg = GColorWhite; // alerts are shown by the colored box in the lower part
+  GColor bg = GColorWhite; // alerts are shown by the colored box in the middle
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 

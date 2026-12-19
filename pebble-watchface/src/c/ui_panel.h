@@ -7,7 +7,7 @@ Glucose panel: draws the whole upper part in one layer.
 Layout from top to bottom:
 - status row (watch battery, night moon, age of the value, phone battery), always visible;
   in the sport view the clock is shown in the middle, followed by the age of the value
-  (alerts are drawn in the lower part with ui_panel_draw_alert, so they never hide the status row)
+  (alerts are drawn as a box on the border to the lower part with ui_panel_draw_alert, so they never hide the status row)
 - glucose value and trend arrow, never overlapped by the graph
 - graph with the target range as a band, behind the value (default) or below it
 */

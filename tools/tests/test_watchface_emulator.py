@@ -106,15 +106,15 @@ def blank(img, masks):
 
 
 def snooze_box(img):
-    """Area of the snooze countdown in the alert box below the time (see ui_panel_draw_alert)."""
+    """Area of the snooze countdown in the alert box in the middle (see alert_layer_update_proc)."""
     w, h = img.size
-    return (w - 50, h - 30, w - 6, h - 4)
+    return (w - 48, h // 2 - 9, w - 8, h // 2 + 13)
 
 
 def time_mask(img):
-    """The big clock in the lower half (black background): it moves on while the tests run."""
+    """Clock and date below the alert box: they move on while the tests run."""
     w, h = img.size
-    return ((0, h // 2, w, h - 32), BLACK)
+    return ((0, h // 2 + 13, w, h), BLACK)
 
 
 def sport_clock_mask(img):
@@ -146,7 +146,7 @@ class WatchfaceScenarios(unittest.TestCase):
         return screenshot()
 
     def assertAlertMatchesGolden(self, img, name, masks=(), owner=True):
-        """Alerts are shown below the time: compare the whole screen except the clock."""
+        """The alert box reaches into the lower half: compare the whole screen except clock and date."""
         self.assertMatchesGolden(img, name, masks=[time_mask(img), *masks], owner=owner, full=True)
 
     def assertMatchesGolden(self, img, name, masks=(), owner=True, full=False):
@@ -320,7 +320,7 @@ class SportScenarios(WatchfaceScenarios.__base__):
         self.assertMatchesGolden(img, name, masks=[sport_clock_mask(img)], full=True)
 
     def test_sport_hypo(self):
-        # Alert during a workout: box in place of "min/km", status row with the clock stays visible
+        # Alert during a workout: box in the middle, status row with the clock and the sport view stay visible
         self.fit(5, 0)
         self.fit(1800, 6000)
         self.show(glucose=3.6, trend="SINGLE_DOWN", curve="falling")
