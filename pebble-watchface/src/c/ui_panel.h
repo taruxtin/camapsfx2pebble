@@ -5,8 +5,9 @@
 Glucose panel: draws the whole upper part in one layer.
 
 Layout from top to bottom:
-- status row (watch battery, night moon, age of the value, phone battery), replaced by a colored
-  alert banner while an alert is active ("HYPO  18 min") or the auto mode is off
+- status row (watch battery, night moon, age of the value, phone battery), always visible;
+  in the sport view the clock is shown in the middle, followed by the age of the value
+  (alerts are drawn in the lower part with ui_panel_draw_alert, so they never hide the status row)
 - glucose value and trend arrow, never overlapped by the graph
 - graph with the target range as a band, behind the value (default) or below it
 */
@@ -31,6 +32,7 @@ typedef struct {
   int low_threshold;         // target range for the graph band, mmol/l * 10
   int high_threshold;
   bool graph_below;          // graph below the value instead of behind it
+  const char *clock;         // current time for the status row (sport view), NULL = not shown
 } PanelState;
 
 // Same values as AlertType in diaface.c
@@ -44,3 +46,10 @@ typedef struct {
 
 
 void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s);
+
+// True if an alert or "AUTO OFF" has to be shown
+bool ui_panel_has_alert(const PanelState *s);
+
+// Colored alert label ("HYPO", "zZ 18'" on the right while snoozed) as a rounded box in rect.
+// bg is the color around the box: if it is the same as the alert color, the box gets an outline.
+void ui_panel_draw_alert(GContext *ctx, GRect rect, const PanelState *s, GColor bg);

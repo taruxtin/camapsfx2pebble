@@ -5,6 +5,7 @@ static TextLayer *s_unit_layer;  // "min/km"
 static TextLayer *s_info_layer;  // "4.20 km  25:03"
 
 static char s_main_text[16], s_info_text[32];
+static bool s_visible, s_alert;
 
 static TextLayer *create_text_layer(Layer *root, GRect frame, const char *font_key) {
   TextLayer *layer = text_layer_create(frame);
@@ -33,8 +34,9 @@ void ui_sport_destroy(void) {
 }
 
 void ui_sport_set_visible(bool visible) {
+  s_visible = visible;
   layer_set_hidden(text_layer_get_layer(s_main_layer), !visible);
-  layer_set_hidden(text_layer_get_layer(s_unit_layer), !visible);
+  layer_set_hidden(text_layer_get_layer(s_unit_layer), !visible || s_alert);
   layer_set_hidden(text_layer_get_layer(s_info_layer), !visible);
 }
 
@@ -70,4 +72,9 @@ void ui_sport_update(int seconds, int meters, int pace) {
     text_layer_set_text(s_unit_layer, "");
     text_layer_set_text(s_info_layer, "");
   }
+}
+
+void ui_sport_set_alert(bool alert) {
+  s_alert = alert;
+  layer_set_hidden(text_layer_get_layer(s_unit_layer), !s_visible || s_alert);
 }

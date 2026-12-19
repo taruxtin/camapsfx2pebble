@@ -11,11 +11,11 @@ static bool is_low_alert(int alert) {
   return alert == PANEL_ALERT_HYPO_MILD || alert == PANEL_ALERT_HYPO_STRONG || alert == PANEL_ALERT_FALLING_URGENT;
 }
 
-// Strong color of the alert banner
+// Color of the alert box
 static GColor alert_color(int alert) {
   if (is_low_alert(alert)) return GColorRed;
   if (alert == PANEL_ALERT_HYPER) return GColorOrange;
-  return GColorDarkGray; // no connect, no value
+  return GColorLightGray; // no connect, no value (light, so it stands out on a dark background)
 }
 
 static void draw_text(GContext *ctx, const char *text, const char *font_key, GRect rect, GTextAlignment align, GColor color) {
@@ -66,20 +66,38 @@ static void draw_status_row(GContext *ctx, int w, const PanelState *s, GColor bg
     draw_phone_icon(ctx, GPoint(w - 10, 1 + STATUS_OFFSET), c);
   }
 
-  // Age of the value in the middle: tells at a glance whether the number can be trusted
-  if (s->age_minutes >= 0 && (s->glucose > 0 || s->stale)) {
+  // Age of the value: tells at a glance whether the number can be trusted
+  bool has_age = s->age_minutes >= 0 && (s->glucose > 0 || s->stale);
+  GColor age_color = s->stale ? GColorRed : GColorDarkGray;
+  if (s->clock) {
+    // Sport view: clock in the middle, age right of it (left out while the value is fresh)
+    bool show_age = has_age && (s->age_minutes >= 1 || s->stale);
+    int clock_w = 40, age_w = 22;
+    int x = show_age ? w / 2 - (clock_w + age_w) / 2 : w / 2 - clock_w / 2;
+    draw_text(ctx, s->clock, FONT_KEY_GOTHIC_18_BOLD, GRect(x, -4 + STATUS_OFFSET, clock_w, 20), GTextAlignmentCenter, GColorBlack);
+    if (show_age) {
+      if (s->age_minutes < 60) snprintf(age, sizeof(age), "%d'", s->age_minutes);
+      else snprintf(age, sizeof(age), "%dh", s->age_minutes / 60);
+      draw_text(ctx, age, FONT_KEY_GOTHIC_14_BOLD, GRect(x + clock_w, -1 + STATUS_OFFSET, age_w, 16), GTextAlignmentLeft, age_color);
+    }
+    return;
+  }
+  if (has_age) {
     if (s->age_minutes < 1) snprintf(age, sizeof(age), "jetzt");
     else if (s->age_minutes < 60) snprintf(age, sizeof(age), "%d min", s->age_minutes);
     else snprintf(age, sizeof(age), "%d h", s->age_minutes / 60);
-    draw_text(ctx, age, FONT_KEY_GOTHIC_14_BOLD, GRect(w / 2 - 25, -1 + STATUS_OFFSET, 50, 16), GTextAlignmentCenter,
-              s->stale ? GColorRed : GColorDarkGray);
+    draw_text(ctx, age, FONT_KEY_GOTHIC_14_BOLD, GRect(w / 2 - 25, -1 + STATUS_OFFSET, 50, 16), GTextAlignmentCenter, age_color);
   }
 
   if (s->night) draw_moon(ctx, GPoint(w / 2 - 34, 8 + STATUS_OFFSET), GColorBlack, bg);
 }
 
-// Colored banner instead of the status row: alert label left, snooze countdown right
-static void draw_banner(GContext *ctx, int w, const PanelState *s) {
+bool ui_panel_has_alert(const PanelState *s) {
+  return s->alert != PANEL_ALERT_NONE || s->auto_off;
+}
+
+// Alert box in the lower part: alert label (centered, or left with the snooze countdown on the right)
+void ui_panel_draw_alert(GContext *ctx, GRect rect, const PanelState *s, GColor bg) {
   static char label[40], snooze[16];
   GColor color;
   if (s->alert != PANEL_ALERT_NONE) {
@@ -90,12 +108,22 @@ static void draw_banner(GContext *ctx, int w, const PanelState *s) {
     snprintf(label, sizeof(label), "AUTO OFF");
   }
   graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, GRect(0, 0, w, STATUS_HEIGHT), 0, GCornerNone);
+  graphics_fill_rect(ctx, rect, 5, GCornersAll);
+  if (gcolor_equal(color, bg)) {
+    graphics_context_set_stroke_width(ctx, 1);
+    graphics_context_set_stroke_color(ctx, gcolor_legible_over(bg));
+    graphics_draw_round_rect(ctx, rect, 5);
+  }
+
   GColor text = gcolor_legible_over(color);
-  draw_text(ctx, label, FONT_KEY_GOTHIC_14_BOLD, GRect(4, -1, w - 50, 16), GTextAlignmentLeft, text);
-  if (s->alert != PANEL_ALERT_NONE && s->snooze_minutes > 0) {
+  int x = rect.origin.x, y = rect.origin.y + (rect.size.h - 18) / 2 - 3, w = rect.size.w;
+  bool snoozed = s->alert != PANEL_ALERT_NONE && s->snooze_minutes > 0;
+  if (snoozed) {
     snprintf(snooze, sizeof(snooze), "zZ %d'", s->snooze_minutes);
-    draw_text(ctx, snooze, FONT_KEY_GOTHIC_14_BOLD, GRect(w - 50, -1, 46, 16), GTextAlignmentRight, text);
+    draw_text(ctx, label, FONT_KEY_GOTHIC_18_BOLD, GRect(x + 6, y, w - 56, 22), GTextAlignmentLeft, text);
+    draw_text(ctx, snooze, FONT_KEY_GOTHIC_18_BOLD, GRect(x + w - 52, y, 46, 22), GTextAlignmentRight, text);
+  } else {
+    draw_text(ctx, label, FONT_KEY_GOTHIC_18_BOLD, GRect(x + 4, y, w - 8, 22), GTextAlignmentCenter, text);
   }
 }
 
@@ -202,17 +230,16 @@ static void draw_graph(GContext *ctx, GRect r, const PanelState *s, GColor bg) {
 void ui_panel_draw(GContext *ctx, GRect bounds, const PanelState *s) {
   int w = bounds.size.w, h = bounds.size.h;
 
-  GColor bg = GColorWhite; // alerts are shown by the colored banner only
+  GColor bg = GColorWhite; // alerts are shown by the colored box in the lower part
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
-  // The graph is drawn first, so the value and the banner stay on top of it
+  // The graph is drawn first, so the value and the status row stay on top of it
   int graph_top = s->graph_below ? GRAPH_BELOW_TOP : STATUS_HEIGHT + STATUS_OFFSET;
   int graph_height = h - graph_top - 1;
   if (graph_height >= 14) draw_graph(ctx, GRect(0, graph_top, w, graph_height), s, bg);
 
   draw_glucose(ctx, w, s);
 
-  if (s->alert != PANEL_ALERT_NONE || s->auto_off) draw_banner(ctx, w, s);
-  else draw_status_row(ctx, w, s, bg);
+  draw_status_row(ctx, w, s, bg);
 }

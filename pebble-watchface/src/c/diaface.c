@@ -278,12 +278,34 @@ static int32_t get_missing_glucose_timeout() {
   }
 }
 
+static void fill_panel_state(PanelState *state);
+
+// An alert or "AUTO OFF" is shown
+static bool alert_shown() {
+  return s_alert_type != ALERT_NO_ALERT || (s_auto_mode_known && !s_auto_mode);
+}
+
+/*
+Alerts are shown as a colored box in the lower part (drawn by bottom_layer_update_proc), in place of the date
+or, in the sport view, of "min/km". The status row in the upper part stays visible.
+*/
+static void update_alert_area() {
+  if (!s_bottom_layer) return;
+  bool alert = alert_shown();
+  bool sport = s_fitness_update_time > 0;
+  layer_set_hidden(text_layer_get_layer(s_date_layer), sport || alert);
+  ui_sport_set_alert(alert);
+  layer_mark_dirty(s_bottom_layer);
+}
+
 static void update_alert_label_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 static void update_snooze_timer_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 static void update_glucose_ui() {
@@ -296,6 +318,7 @@ static void update_battery_ui() {
 
 static void update_auto_mode_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 
@@ -313,8 +336,8 @@ static void set_sport_layout(bool sport) {
   mark_panel_dirty();
 
   layer_set_hidden(text_layer_get_layer(s_time_layer), sport);
-  layer_set_hidden(text_layer_get_layer(s_date_layer), sport);
   ui_sport_set_visible(sport);
+  update_alert_area();
 }
 
 static void update_time_and_fitness_ui() {
@@ -573,8 +596,17 @@ static void apply_background_color() {
 }
 
 static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
   graphics_context_set_fill_color(ctx, s_background_color);
-  graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+
+  PanelState state;
+  fill_panel_state(&state);
+  if (!ui_panel_has_alert(&state)) return;
+  GRect box = s_fitness_update_time > 0
+    ? GRect(6, UI_SPORT_ALERT_Y, bounds.size.w - 12, UI_SPORT_ALERT_HEIGHT)  // in place of "min/km"
+    : GRect(6, bounds.size.h - 30, bounds.size.w - 12, 26);                // in place of the date
+  ui_panel_draw_alert(ctx, box, &state, s_background_color);
 }
 
 // ============================================================================
@@ -739,14 +771,14 @@ static const char *alert_label(AlertType type) {
   }
 }
 
-static void panel_update_proc(Layer *layer, GContext *ctx) {
+static void fill_panel_state(PanelState *state) {
   time_t now = time(NULL);
   int snooze_minutes = 0;
   if (s_alert_type != ALERT_NO_ALERT && s_snooze_time != 0) {
     int remains = (get_snooze_duration(s_alert_type) - (now - s_snooze_time)) / 60;
     if (remains > 0) snooze_minutes = remains;
   }
-  PanelState state = {
+  *state = (PanelState) {
     .glucose = s_glucose,
     .no_connect = s_alert_type == ALERT_NO_CONNECT,
     .trend = s_trend,
@@ -766,7 +798,20 @@ static void panel_update_proc(Layer *layer, GContext *ctx) {
     .low_threshold = ALERT_HYPO_MILD_THRESHOLD,
     .high_threshold = get_hyper_threshold(),
     .graph_below = s_graph_below,
+    .clock = NULL,
   };
+  if (s_fitness_update_time > 0) { // sport view: the clock moves to the status row
+    static char clock_text[8];
+    struct tm *tick_time = localtime(&now);
+    strftime(clock_text, sizeof(clock_text), clock_is_24h_style() ? "%H:%M" : "%I:%M", tick_time);
+    state->clock = clock_text;
+  }
+}
+
+static void panel_update_proc(Layer *layer, GContext *ctx) {
+  PanelState state;
+  fill_panel_state(&state);
+
   ui_panel_draw(ctx, layer_get_bounds(layer), &state);
 }
 

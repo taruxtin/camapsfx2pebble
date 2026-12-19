@@ -92,18 +92,35 @@ def screenshot():
     return img
 
 
-def upper_half(img, mask=None):
+def upper_half(img):
     w, h = img.size
-    top = img.crop((0, 0, w, h // 2))
-    if mask:  # blank out a region whose content depends on timing
-        top.paste((255, 255, 255), mask)
-    return top
+    return img.crop((0, 0, w, h // 2))
+
+
+def blank(img, masks):
+    """Paints over regions whose content depends on timing: list of (box, color)."""
+    img = img.copy()
+    for box, color in masks:
+        img.paste(color, box)
+    return img
 
 
 def snooze_box(img):
-    """Area of the snooze countdown in the alert banner (see ui_panel.c)."""
+    """Area of the snooze countdown in the alert box below the time (see ui_panel_draw_alert)."""
     w, h = img.size
-    return (w - 50, 0, w - 4, 17)
+    return (w - 50, h - 30, w - 6, h - 4)
+
+
+def time_mask(img):
+    """The big clock in the lower half (black background): it moves on while the tests run."""
+    w, h = img.size
+    return ((0, h // 2, w, h - 32), BLACK)
+
+
+def sport_clock_mask(img):
+    """Clock and age in the status row of the sport view."""
+    w, h = img.size
+    return ((w // 2 - 36, 0, w // 2 + 36, 20), (255, 255, 255))
 
 
 def pixels(img):
@@ -128,10 +145,16 @@ class WatchfaceScenarios(unittest.TestCase):
         time.sleep(SETTLE)
         return screenshot()
 
-    def assertMatchesGolden(self, img, name, mask=None, owner=True, full=False):
+    def assertAlertMatchesGolden(self, img, name, masks=(), owner=True):
+        """Alerts are shown below the time: compare the whole screen except the clock."""
+        self.assertMatchesGolden(img, name, masks=[time_mask(img), *masks], owner=owner, full=True)
+
+    def assertMatchesGolden(self, img, name, masks=(), owner=True, full=False):
         """owner=False: compare only, never (re)write the reference image.
-        full=True: compare the whole screen instead of the upper half."""
-        top = img.copy() if full else upper_half(img, mask)
+        full=True: compare the whole screen instead of the upper half.
+        masks: regions painted over before comparing, see blank()."""
+        img = blank(img, masks)
+        top = img.copy() if full else upper_half(img)
         path = os.path.join(GOLDEN, f"{PLATFORM}-{name}.png")
         if owner and (UPDATE or not os.path.exists(path)):
             os.makedirs(GOLDEN, exist_ok=True)
@@ -158,28 +181,28 @@ class WatchfaceScenarios(unittest.TestCase):
 
     def test_hypo_mild(self):
         img = self.show(glucose=3.6, trend="SINGLE_DOWN", curve="falling")
-        self.assertMatchesGolden(img, "hypo-mild")
+        self.assertAlertMatchesGolden(img, "hypo-mild")
 
     def test_hypo_strong(self):
         img = self.show(glucose=2.8, trend="FLAT", curve="low")
-        self.assertMatchesGolden(img, "hypo-strong")
+        self.assertAlertMatchesGolden(img, "hypo-strong")
 
     def test_falling_urgent(self):
         # Two consecutive readings, like the phone sends them every few minutes.
         mock.send_reading(glucose=4.4, trend="DOUBLE_DOWN", curve="falling")
         time.sleep(SETTLE)
         img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
-        self.assertMatchesGolden(img, "falling-urgent")
+        self.assertAlertMatchesGolden(img, "falling-urgent")
 
     def test_falling_urgent_first_reading(self):
         # The alert must use the trend from the same message: the first
         # DOUBLE_DOWN reading below 4.5 already shows "!!!" (fixed in PR #3).
         img = self.show(glucose=4.3, trend="DOUBLE_DOWN", curve="falling")
-        self.assertMatchesGolden(img, "falling-urgent", owner=False)
+        self.assertAlertMatchesGolden(img, "falling-urgent", owner=False)
 
     def test_hyper(self):
         img = self.show(glucose=12.5, trend="SINGLE_UP", curve="rising")
-        self.assertMatchesGolden(img, "hyper")
+        self.assertAlertMatchesGolden(img, "hyper")
 
     def test_no_value(self):
         img = self.show(glucose=0.0, trend="NONE", hist=bytes(120))
@@ -189,11 +212,11 @@ class WatchfaceScenarios(unittest.TestCase):
         # The NO VALUE alert only fires if the sensor sends 0 for 30 seconds.
         mock.send_reading(glucose=0.0, trend="NONE", hist=bytes(120))
         time.sleep(31)
-        self.assertMatchesGolden(screenshot(), "no-value-alert")
+        self.assertAlertMatchesGolden(screenshot(), "no-value-alert")
 
     def test_auto_mode_off(self):
         img = self.show(glucose=6.0, trend="FLAT", auto=0)
-        self.assertMatchesGolden(img, "auto-off")
+        self.assertAlertMatchesGolden(img, "auto-off")
 
     def test_phone_battery_low(self):
         img = self.show(glucose=6.0, trend="FLAT", battery=15)
@@ -207,10 +230,10 @@ class WatchfaceScenarios(unittest.TestCase):
         time.sleep(SETTLE)
         img = self.show(glucose=3.6, trend="FLAT", curve="falling", snooze=True)
         # Countdown shows "zZ 20'" or "zZ 19'" depending on timing: check it is
-        # there (white text on the red banner), compare the rest with the reference.
+        # there (white text on the red alert box), compare the rest with the reference.
         self.assertGreater(count_color(img, lambda px: px == (255, 255, 255), snooze_box(img)), 20,
                            "snooze countdown should be visible")
-        self.assertMatchesGolden(img, "snooze", mask=snooze_box(img))
+        self.assertAlertMatchesGolden(img, "snooze", masks=[(snooze_box(img), (255, 255, 255))])
 
 
     def leave_and_return(self, seconds):
@@ -252,6 +275,7 @@ class NightScenarios(WatchfaceScenarios.__base__):
 
     show = WatchfaceScenarios.show
     assertMatchesGolden = WatchfaceScenarios.assertMatchesGolden
+    assertAlertMatchesGolden = WatchfaceScenarios.assertAlertMatchesGolden
 
     def setUp(self):
         set_clock(NIGHT_TIME)
@@ -268,7 +292,7 @@ class NightScenarios(WatchfaceScenarios.__base__):
 
     def test_night_hyper_above_13(self):
         img = self.show(glucose=13.5, trend="SINGLE_UP", curve="rising")
-        self.assertMatchesGolden(img, "night-hyper")
+        self.assertAlertMatchesGolden(img, "night-hyper")
 
 
 class SportScenarios(WatchfaceScenarios.__base__):
@@ -288,17 +312,32 @@ class SportScenarios(WatchfaceScenarios.__base__):
         mock.send_fitness(seconds, meters)
         time.sleep(SETTLE)
 
+    def assertSportMatchesGolden(self, name):
+        img = screenshot()
+        # the clock in the status row is shown in the sport view only
+        self.assertGreater(count_color(img, lambda px: px == BLACK, sport_clock_mask(img)[0]), 20,
+                           "clock should be shown in the status row")
+        self.assertMatchesGolden(img, name, masks=[sport_clock_mask(img)], full=True)
+
+    def test_sport_hypo(self):
+        # Alert during a workout: box in place of "min/km", status row with the clock stays visible
+        self.fit(5, 0)
+        self.fit(1800, 6000)
+        self.show(glucose=3.6, trend="SINGLE_DOWN", curve="falling")
+        self.fit(3930, 13100)
+        self.assertSportMatchesGolden("sport-hypo")
+
     def test_sport_pace(self):
         # Workout from the start, so the pace is known right away
         self.fit(5, 0)
         self.fit(1800, 6000)
         self.fit(3930, 13100)
-        self.assertMatchesGolden(screenshot(), "sport-pace", full=True)
+        self.assertSportMatchesGolden("sport-pace")
 
     def test_sport_restart_unknown_pace(self):
         # Watchface (re)started during a workout: no start point, pace shown as --:-- for the first 60 s
         self.fit(5400, 15000)
-        self.assertMatchesGolden(screenshot(), "sport-restart", full=True)
+        self.assertSportMatchesGolden("sport-restart")
 
     def test_sport_light_background(self):
         # Text switches to black on a light background color selected in the app
@@ -307,7 +346,7 @@ class SportScenarios(WatchfaceScenarios.__base__):
         self.fit(5, 0)
         self.fit(1800, 6000)
         self.fit(3930, 13100)
-        self.assertMatchesGolden(screenshot(), "sport-yellow", full=True)
+        self.assertSportMatchesGolden("sport-yellow")
 
     def test_sport_ends_after_15s(self):
         self.fit(5, 0)
