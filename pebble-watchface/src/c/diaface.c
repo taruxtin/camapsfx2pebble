@@ -1,6 +1,11 @@
 #include <pebble.h>
 #include "ui_sport.h"
 #include "ui_panel.h"
+
+// 1 = alert box in the middle (border between glucose and time), 0 = below the time instead of the date
+#ifndef ALERT_MIDDLE
+#define ALERT_MIDDLE 0
+#endif
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,6 +108,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer;
+static Layer *s_alert_layer; // only used with ALERT_MIDDLE
 static Layer *s_panel_layer, *s_bottom_layer; // panel: glucose, trend, graph, alerts, status (see ui_panel.c)
 
 // timers
@@ -293,6 +299,10 @@ static void update_alert_area() {
   if (!s_bottom_layer) return;
   bool alert = alert_shown();
   bool sport = s_fitness_update_time > 0;
+#if ALERT_MIDDLE
+  alert = false; // date and "min/km" stay, the box is drawn by s_alert_layer
+  if (s_alert_layer) layer_mark_dirty(s_alert_layer);
+#endif
   layer_set_hidden(text_layer_get_layer(s_date_layer), sport || alert);
   ui_sport_set_alert(alert);
   layer_mark_dirty(s_bottom_layer);
@@ -600,6 +610,7 @@ static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, s_background_color);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
+#if !ALERT_MIDDLE
   PanelState state;
   fill_panel_state(&state);
   if (!ui_panel_has_alert(&state)) return;
@@ -607,7 +618,20 @@ static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
     ? GRect(6, UI_SPORT_ALERT_Y, bounds.size.w - 12, UI_SPORT_ALERT_HEIGHT)  // in place of "min/km"
     : GRect(6, bounds.size.h - 30, bounds.size.w - 12, 26);                // in place of the date
   ui_panel_draw_alert(ctx, box, &state, s_background_color);
+#endif
 }
+
+#if ALERT_MIDDLE
+// Variant: alert box in the middle, on the border between the glucose panel and the lower part
+static void alert_layer_update_proc(Layer *layer, GContext *ctx) {
+  PanelState state;
+  fill_panel_state(&state);
+  if (!ui_panel_has_alert(&state)) return;
+  int w = layer_get_bounds(layer).size.w;
+  int seam = layer_get_frame(s_bottom_layer).origin.y;
+  ui_panel_draw_alert(ctx, GRect(4, seam - 9, w - 8, 22), &state, GColorWhite);
+}
+#endif
 
 // ============================================================================
 // AppMessage Handling
@@ -847,12 +871,20 @@ static void main_window_load(Window *window) {
   layer_add_child(root, text_layer_get_layer(s_date_layer));
 
   ui_sport_create(root, UI_SPORT_TOP_HEIGHT);
+#if ALERT_MIDDLE
+  s_alert_layer = layer_create(bounds);
+  layer_set_update_proc(s_alert_layer, alert_layer_update_proc);
+  layer_add_child(root, s_alert_layer);
+#endif
 }
 
 static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer);
   ui_sport_destroy();
   layer_destroy(s_panel_layer); layer_destroy(s_bottom_layer);
+#if ALERT_MIDDLE
+  layer_destroy(s_alert_layer);
+#endif
 }
 
 static void init() {
