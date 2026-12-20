@@ -22,7 +22,7 @@ The watchface displays data received from the phone:
 1.  **Trigger:** Once a threshold is crossed, a specific vibration pattern is triggered.
 2.  **Repetition:** If the alert is not snoozed, the vibration repeats every 30 seconds until the user takes action or the condition is cleared.
 3.  **Hysteresis (Safety Buffer):** To avoid "flip-flopping" due to measurement noise, an alert is only cleared once the value improves by a defined buffer (e.g., a hypo alert triggered at 3.1 is only cleared at 3.3).
-4.  **Snooze:** A **triple shake** (tap) of the watch silences the current alert. The remaining snooze time is displayed in the alert bar. Alternatively:
+4.  **Snooze:** The remaining snooze time is displayed in the alert bar. Shaking the watch does not snooze (removed, too many accidental snoozes). Ways to snooze:
     *   **Snoozer app** (Quick Launch): sends the snooze via the phone to the watchface.
     *   **Without the phone:** if the watchface is left and comes back within 8 seconds while an alert is active (Snoozer app, or Select + Back), this counts as snooze. A longer absence does not snooze.
 5.  **Smart Snooze:** When improving from a `STRONG HYPO` to a `MILD HYPO`, an existing snooze is maintained to avoid redundant alarms while the glucose is recovering.
