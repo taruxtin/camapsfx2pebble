@@ -13,7 +13,7 @@ The system consists of the following components:
 
 The watchface displays data received from the phone:
 * **Status row:** battery of the watch (watch icon, left) and phone (phone icon, right), red at <= 10% (watch) and <= 20% (phone). In the middle the age of the glucose value ("jetzt", "3 min"), red when the value is stale. A crescent moon while the night thresholds are active.
-* **Alert box:** while an alert is active, a colored box with the alert ("HYPO", "HYPO!!", "FALLING FAST", "HIGH", "NO VALUE", "NO CONNECT") and the remaining snooze time on the right ("zZ 18'") is shown in the middle of the screen, on the border between the glucose area and the time (also in the sport view). The status row with the batteries and the age of the value, the date and the sport view stay visible. Red for low alerts, orange for high, light gray for missing data, yellow "AUTO OFF" when the auto mode is off.
+* **Alert box:** while an alert is active, a square colored bar across the full width with the alert ("HYPO", "HYPO!!", "FALLING FAST", "HIGH", "NO VALUE", "NO CONNECT") and the remaining snooze time on the right ("zZ 18'") is shown in the middle of the screen, on the border between the glucose area and the time (also in the sport view). The status row with the batteries and the age of the value, the date and the sport view stay visible. Red for low alerts, orange for high, light gray for missing data, yellow "AUTO OFF" when the auto mode is off.
 * Large display of the current glucose value and trend arrow.
 * **Graph** of the last 120 minutes with the target range as a green band (4.0 - 10.0 mmol/L, at night up to 13.0). Blue line inside the range, red below, orange above, a dot for the current value. Shown behind the glucose value (default) or below it, selectable in the Android app.
 * Time (24h/12h based on the watch settings) and date with weekday ("Mo 14.12.") on a background color selectable in the Android app (black, white, blue).
@@ -22,7 +22,7 @@ The watchface displays data received from the phone:
 1.  **Trigger:** Once a threshold is crossed, a specific vibration pattern is triggered.
 2.  **Repetition:** If the alert is not snoozed, the vibration repeats every 30 seconds until the user takes action or the condition is cleared.
 3.  **Hysteresis (Safety Buffer):** To avoid "flip-flopping" due to measurement noise, an alert is only cleared once the value improves by a defined buffer (e.g., a hypo alert triggered at 3.1 is only cleared at 3.3).
-4.  **Snooze:** A **triple shake** (tap) of the watch silences the current alert. The remaining snooze time is displayed in the alert box. Alternatively:
+4.  **Snooze:** A **triple shake** (tap) of the watch silences the current alert. The remaining snooze time is displayed in the alert bar. Alternatively:
     *   **Snoozer app** (Quick Launch): sends the snooze via the phone to the watchface.
     *   **Without the phone:** if the watchface is left and comes back within 8 seconds while an alert is active (Snoozer app, or Select + Back), this counts as snooze. A longer absence does not snooze.
 5.  **Smart Snooze:** When improving from a `STRONG HYPO` to a `MILD HYPO`, an existing snooze is maintained to avoid redundant alarms while the glucose is recovering.
