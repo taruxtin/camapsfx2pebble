@@ -103,6 +103,7 @@ typedef enum {
 // layer 
 static Window *s_main_window;
 static TextLayer *s_time_layer, *s_date_layer;
+static Layer *s_alert_layer; // alert box on the border between glucose panel and lower part
 static Layer *s_panel_layer, *s_bottom_layer; // panel: glucose, trend, graph, alerts, status (see ui_panel.c)
 
 // timers
@@ -275,12 +276,24 @@ static int32_t get_missing_glucose_timeout() {
   }
 }
 
+static void fill_panel_state(PanelState *state);
+
+/*
+Alerts are shown as a colored box in the middle of the screen, on the border between the glucose panel
+and the lower part (drawn by alert_layer_update_proc). Status row, date and sport view stay visible.
+*/
+static void update_alert_area() {
+  if (s_alert_layer) layer_mark_dirty(s_alert_layer);
+}
+
 static void update_alert_label_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 static void update_snooze_timer_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 static void update_glucose_ui() {
@@ -293,6 +306,7 @@ static void update_battery_ui() {
 
 static void update_auto_mode_ui() {
   mark_panel_dirty();
+  update_alert_area();
 }
 
 
@@ -312,6 +326,7 @@ static void set_sport_layout(bool sport) {
   layer_set_hidden(text_layer_get_layer(s_time_layer), sport);
   layer_set_hidden(text_layer_get_layer(s_date_layer), sport);
   ui_sport_set_visible(sport);
+  update_alert_area();
 }
 
 static void update_time_and_fitness_ui() {
@@ -558,6 +573,16 @@ static void bottom_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
 }
 
+// Alert box in the middle, on the border between the glucose panel and the lower part
+static void alert_layer_update_proc(Layer *layer, GContext *ctx) {
+  PanelState state;
+  fill_panel_state(&state);
+  if (!ui_panel_has_alert(&state)) return;
+  int w = layer_get_bounds(layer).size.w;
+  int seam = layer_get_frame(s_bottom_layer).origin.y;
+  ui_panel_draw_alert(ctx, GRect(4, seam - 9, w - 8, 22), &state, GColorWhite);
+}
+
 // ============================================================================
 // AppMessage Handling
 // ============================================================================
@@ -720,14 +745,14 @@ static const char *alert_label(AlertType type) {
   }
 }
 
-static void panel_update_proc(Layer *layer, GContext *ctx) {
+static void fill_panel_state(PanelState *state) {
   time_t now = time(NULL);
   int snooze_minutes = 0;
   if (s_alert_type != ALERT_NO_ALERT && s_snooze_time != 0) {
     int remains = (get_snooze_duration(s_alert_type) - (now - s_snooze_time)) / 60;
     if (remains > 0) snooze_minutes = remains;
   }
-  PanelState state = {
+  *state = (PanelState) {
     .glucose = s_glucose,
     .no_connect = s_alert_type == ALERT_NO_CONNECT,
     .trend = s_trend,
@@ -747,7 +772,19 @@ static void panel_update_proc(Layer *layer, GContext *ctx) {
     .low_threshold = ALERT_HYPO_MILD_THRESHOLD,
     .high_threshold = get_hyper_threshold(),
     .graph_below = s_graph_below,
+    .clock = NULL,
   };
+  if (s_fitness_update_time > 0) { // sport view: the clock moves to the status row
+    static char clock_text[8];
+    struct tm *tick_time = localtime(&now);
+    strftime(clock_text, sizeof(clock_text), clock_is_24h_style() ? "%H:%M" : "%I:%M", tick_time);
+    state->clock = clock_text;
+  }
+}
+
+static void panel_update_proc(Layer *layer, GContext *ctx) {
+  PanelState state;
+  fill_panel_state(&state);
   ui_panel_draw(ctx, layer_get_bounds(layer), &state);
 }
 
@@ -783,12 +820,16 @@ static void main_window_load(Window *window) {
   layer_add_child(root, text_layer_get_layer(s_date_layer));
 
   ui_sport_create(root, UI_SPORT_TOP_HEIGHT);
+  s_alert_layer = layer_create(bounds);
+  layer_set_update_proc(s_alert_layer, alert_layer_update_proc);
+  layer_add_child(root, s_alert_layer);
 }
 
 static void main_window_unload(Window *window) {
   text_layer_destroy(s_time_layer); text_layer_destroy(s_date_layer);
   ui_sport_destroy();
   layer_destroy(s_panel_layer); layer_destroy(s_bottom_layer);
+  layer_destroy(s_alert_layer);
 }
 
 static void init() {

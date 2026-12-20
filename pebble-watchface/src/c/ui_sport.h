@@ -5,6 +5,7 @@
 Sport view: replaces time and date in the lower part of the screen while a workout is running.
 Layout: current pace as large main value, "min/km" below, distance and elapsed time in one line.
 Before the first distance is known, the elapsed time is shown as main value.
+The clock is shown in the status row of the glucose panel.
 */
 
 // Height of the upper (glucose) part while the sport view is shown, so the lower part gets more room
