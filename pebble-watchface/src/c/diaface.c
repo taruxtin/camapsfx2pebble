@@ -580,7 +580,7 @@ static void alert_layer_update_proc(Layer *layer, GContext *ctx) {
   if (!ui_panel_has_alert(&state)) return;
   int w = layer_get_bounds(layer).size.w;
   int seam = layer_get_frame(s_bottom_layer).origin.y;
-  ui_panel_draw_alert(ctx, GRect(4, seam - 9, w - 8, 22), &state, GColorWhite);
+  ui_panel_draw_alert(ctx, GRect(0, seam - 9, w, 18), &state, GColorWhite); // square, full width
 }
 
 // ============================================================================

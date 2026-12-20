@@ -108,11 +108,11 @@ void ui_panel_draw_alert(GContext *ctx, GRect rect, const PanelState *s, GColor 
     snprintf(label, sizeof(label), "AUTO OFF");
   }
   graphics_context_set_fill_color(ctx, color);
-  graphics_fill_rect(ctx, rect, 5, GCornersAll);
+  graphics_fill_rect(ctx, rect, 0, GCornerNone);
   if (gcolor_equal(color, bg)) {
     graphics_context_set_stroke_width(ctx, 1);
     graphics_context_set_stroke_color(ctx, gcolor_legible_over(bg));
-    graphics_draw_round_rect(ctx, rect, 5);
+    graphics_draw_rect(ctx, rect);
   }
 
   GColor text = gcolor_legible_over(color);
